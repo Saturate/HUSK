@@ -83,7 +83,9 @@ setup_credentials() {
 	say "admin login saved to $LOCAL_HOME/admin.txt"
 }
 
+# Only on first run: after that the file is yours (e.g. extra targets).
 write_collector_config() {
+	[[ -f "$LOCAL_HOME/husk.toml" ]] && return
 	cat >"$LOCAL_HOME/husk.toml" <<EOF
 [collector]
 server_url = "$URL"
