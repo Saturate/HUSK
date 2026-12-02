@@ -4,6 +4,7 @@ use anyhow::Result;
 
 pub mod claude_code;
 pub mod codex;
+pub mod pi;
 
 /// What a source can tell about a line without the server's parser.
 #[derive(Debug, Default, PartialEq)]
@@ -47,6 +48,9 @@ pub fn enabled_sources(cfg: &crate::config::Config) -> Vec<Box<dyn FileSource>> 
     }
     if cfg.source_enabled("codex") {
         out.push(Box::new(codex::Codex::new(cfg.codex_dir.clone())));
+    }
+    if cfg.source_enabled("pi") {
+        out.push(Box::new(pi::Pi::new(cfg.pi_dir.clone())));
     }
     out
 }

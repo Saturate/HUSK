@@ -70,6 +70,7 @@ fn env(server_url: &str) -> Env {
         husk_home: dir.path().join("husk"),
         claude_dir: claude.clone(),
         codex_dir: dir.path().join("codex"),
+        pi_dir: dir.path().join("pi"),
         sources: vec!["claude-code".into()],
         exclude_paths: vec![],
         max_batch_bytes: 1 << 20,

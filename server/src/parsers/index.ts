@@ -2,6 +2,7 @@ import type { RawEvent } from "../raw-archive.js";
 import type { TelemetryProvider } from "../telemetry.js";
 import { parseClaudeCode } from "./claude-code.js";
 import { parseCodex } from "./codex.js";
+import { parsePi } from "./pi.js";
 
 export interface ParseContext {
 	provider: TelemetryProvider;
@@ -44,3 +45,4 @@ export async function parseEvents(events: RawEvent[], ctx: ParseContext): Promis
 
 registerParser("claude-code", parseClaudeCode);
 registerParser("codex", parseCodex);
+registerParser("pi", parsePi);

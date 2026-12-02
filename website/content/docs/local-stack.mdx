@@ -23,7 +23,7 @@ On the first run this:
 1. builds the web UI if needed and starts the server on `http://127.0.0.1:3210`
 2. creates an admin account with a generated password, saved to `~/.husk/local/admin.txt`
 3. creates an API key for the collector in `~/.husk/local/credentials.json` (mode 0600)
-4. builds `husk-collector` if needed and starts it, with the OTLP relay on `127.0.0.1:4318`. It reads Claude Code (`~/.claude/projects`) and Codex (`~/.codex/sessions`) session logs.
+4. builds `husk-collector` if needed and starts it, with the OTLP relay on `127.0.0.1:4318`. It reads Claude Code (`~/.claude/projects`), Codex (`~/.codex/sessions`) and pi (`~/.pi/agent/sessions`) session logs.
 
 `--since` limits the first backfill to session logs changed on or after that date. Without it the collector ships every transcript on the machine, which can be several GB and takes a while.
 
