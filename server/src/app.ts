@@ -3,6 +3,7 @@ import { getLogger } from "@logtape/logtape";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { serveStatic } from "hono/bun";
+import { HTTPException } from "hono/http-exception";
 import { NONCE, secureHeaders } from "hono/secure-headers";
 import { admin } from "./admin.js";
 import { auth, invites, keys, users } from "./auth.js";
@@ -41,7 +42,17 @@ app.use(
 		},
 	}),
 );
-app.use("*", bodyLimit({ maxSize: 1024 * 1024 }));
+// Telemetry ingest carries transcript batches and OTLP exports, which are
+// routinely larger than other API bodies; the handlers enforce the same cap.
+const INGEST_BODY_LIMIT = 16 * 1024 * 1024;
+const largeBodyPaths = ["/telemetry/ingest/events", "/v1/"];
+const defaultBodyLimit = bodyLimit({ maxSize: 1024 * 1024 });
+const ingestBodyLimit = bodyLimit({ maxSize: INGEST_BODY_LIMIT });
+app.use("*", (c, next) =>
+	largeBodyPaths.some((p) => c.req.path.startsWith(p))
+		? ingestBodyLimit(c, next)
+		: defaultBodyLimit(c, next),
+);
 app.use("*", setupGuard());
 
 app.get("/health", async (c) => {
@@ -133,6 +144,7 @@ app.get("*", async (c) => {
 });
 
 app.onError((err, c) => {
+	if (err instanceof HTTPException) return err.getResponse();
 	if (err instanceof SyntaxError && err.message.includes("JSON")) {
 		return c.json({ error: "Invalid JSON in request body." }, 400);
 	}

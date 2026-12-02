@@ -147,6 +147,36 @@ describe("POST /telemetry/ingest/events", () => {
 		expect(noHost.status).toBe(400);
 	});
 
+	test("accepts batches above the default 1 MB body limit", async () => {
+		const res = await post(keyA, {
+			host: "laptop",
+			events: [{ source: "test-source", file: FILE, offset: 0, line: "x".repeat(3_000_000) }],
+		});
+		expect(res.status).toBe(200);
+	});
+
+	test("answers 413, not 500, for bodies over the ingest cap", async () => {
+		const res = await post(keyA, {
+			host: "laptop",
+			events: [0, 1, 2].map((offset) => ({
+				source: "test-source",
+				file: FILE,
+				offset,
+				line: "x".repeat(6_000_000),
+			})),
+		});
+		expect(res.status).toBe(413);
+	});
+
+	test("other routes keep the 1 MB limit", async () => {
+		const res = await testApp.request("/ingest", {
+			method: "POST",
+			headers: { Authorization: `Bearer ${keyA}`, "Content-Type": "application/json" },
+			body: JSON.stringify({ summary: "x".repeat(2_000_000) }),
+		});
+		expect(res.status).toBe(413);
+	});
+
 	test("requires an API key", async () => {
 		const res = await post(null, batch([0]));
 		expect(res.status).toBe(401);
