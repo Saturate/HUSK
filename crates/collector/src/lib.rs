@@ -4,6 +4,7 @@ pub mod collect;
 pub mod config;
 pub mod cursor;
 pub mod daemon;
+pub mod locations;
 pub mod project;
 pub mod relay;
 pub mod ship;

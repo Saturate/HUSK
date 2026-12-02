@@ -50,7 +50,7 @@ pub fn enabled_sources(cfg: &crate::config::Config) -> Vec<Box<dyn FileSource>> 
         out.push(Box::new(codex::Codex::new(cfg.codex_dir.clone())));
     }
     if cfg.source_enabled("pi") {
-        out.push(Box::new(pi::Pi::new(cfg.pi_dir.clone())));
+        out.push(Box::new(pi::Pi::new(cfg.pi_store.clone())));
     }
     out
 }

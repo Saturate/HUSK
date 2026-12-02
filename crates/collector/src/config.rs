@@ -95,8 +95,8 @@ pub struct Config {
     pub claude_dir: PathBuf,
     /// `~/.codex`
     pub codex_dir: PathBuf,
-    /// `~/.pi/agent`
-    pub pi_dir: PathBuf,
+    /// pi's session store (`locations::pi_store`).
+    pub pi_store: crate::locations::PiStore,
     pub sources: Vec<String>,
     /// Never sent to any target.
     pub exclude_paths: Vec<PathBuf>,
@@ -298,12 +298,16 @@ pub fn load(server_url_override: Option<String>) -> Result<Config> {
     let claude_dir = std::env::var_os("HUSK_CLAUDE_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".claude"));
-    let codex_dir = std::env::var_os("HUSK_CODEX_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".codex"));
-    let pi_dir = std::env::var_os("HUSK_PI_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".pi").join("agent"));
+    let env = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
+    let codex_dir = env("HUSK_CODEX_DIR").map_or_else(
+        || crate::locations::codex_home(&home, env("CODEX_HOME").as_deref()),
+        PathBuf::from,
+    );
+    let pi_store = crate::locations::pi_store(
+        &home,
+        env("PI_CODING_AGENT_DIR").as_deref(),
+        env("PI_CODING_AGENT_SESSION_DIR").as_deref(),
+    );
 
     let toml_path = husk_home.join("husk.toml");
     let file: FileConfig = match read_optional(&toml_path)? {
@@ -361,7 +365,7 @@ pub fn load(server_url_override: Option<String>) -> Result<Config> {
         husk_home,
         claude_dir,
         codex_dir,
-        pi_dir,
+        pi_store,
         // Every supported tool; one that isn't installed just has no files.
         sources: section
             .sources
@@ -538,7 +542,7 @@ mod tests {
             husk_home: "/tmp/h".into(),
             claude_dir: "/tmp/c".into(),
             codex_dir: "/tmp/x".into(),
-            pi_dir: "/tmp/p".into(),
+            pi_store: crate::locations::PiStore::PerProject("/tmp/p".into()),
             sources: vec![],
             exclude_paths: vec!["/Users/me/code/secret".into()],
             max_batch_bytes: 1,

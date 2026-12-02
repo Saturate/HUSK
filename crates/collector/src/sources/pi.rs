@@ -4,15 +4,17 @@ use anyhow::Result;
 use serde::Deserialize;
 
 use super::{FileSource, LineHint, files_with_ext, subdirs};
+use crate::locations::PiStore;
 
-/// pi coding agent sessions: `~/.pi/agent/sessions/--<cwd>--/<ts>_<uuid>.jsonl`.
+/// pi coding agent sessions: `~/.pi/agent/sessions/--<cwd>--/<ts>_<uuid>.jsonl`
+/// by default, or flat in a custom session dir (see `locations::pi_store`).
 pub struct Pi {
-    root: PathBuf,
+    store: PiStore,
 }
 
 impl Pi {
-    pub fn new(root: PathBuf) -> Self {
-        Self { root }
+    pub fn new(store: PiStore) -> Self {
+        Self { store }
     }
 }
 
@@ -29,15 +31,20 @@ impl FileSource for Pi {
     }
 
     fn root(&self) -> &Path {
-        &self.root
+        self.store.root()
     }
 
     fn discover(&self) -> Result<Vec<PathBuf>> {
-        let mut files = Vec::new();
-        for dir in subdirs(&self.root.join("sessions"))? {
-            files.extend(files_with_ext(&dir, "jsonl")?);
+        match &self.store {
+            PiStore::Flat(dir) => files_with_ext(dir, "jsonl"),
+            PiStore::PerProject(root) => {
+                let mut files = Vec::new();
+                for dir in subdirs(root)? {
+                    files.extend(files_with_ext(&dir, "jsonl")?);
+                }
+                Ok(files)
+            }
         }
-        Ok(files)
     }
 
     /// Only the opening `session` line names the working directory; the
@@ -64,14 +71,15 @@ mod tests {
         let p = dir.path().join("sessions/--Users-me-code-app--");
         fs::create_dir_all(&p).unwrap();
         fs::write(p.join("2026-07-06T09-23-55-929Z_abc.jsonl"), "").unwrap();
-        fs::write(dir.path().join("settings.json"), "{}").unwrap();
-        let src = Pi::new(dir.path().to_path_buf());
+        fs::write(dir.path().join("sessions/stray.jsonl"), "").unwrap();
+        let root = dir.path().join("sessions");
+        let src = Pi::new(PiStore::PerProject(root.clone()));
         let rel: Vec<_> = src
             .discover()
             .unwrap()
             .iter()
             .map(|f| {
-                f.strip_prefix(dir.path())
+                f.strip_prefix(&root)
                     .unwrap()
                     .to_string_lossy()
                     .into_owned()
@@ -79,13 +87,27 @@ mod tests {
             .collect();
         assert_eq!(
             rel,
-            ["sessions/--Users-me-code-app--/2026-07-06T09-23-55-929Z_abc.jsonl"]
+            ["--Users-me-code-app--/2026-07-06T09-23-55-929Z_abc.jsonl"]
+        );
+    }
+
+    #[test]
+    fn a_flat_store_has_sessions_directly_inside() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("2026-07-06T09-23-55-929Z_abc.jsonl"), "").unwrap();
+        fs::create_dir_all(dir.path().join("sub")).unwrap();
+        fs::write(dir.path().join("sub/nested.jsonl"), "").unwrap();
+        let src = Pi::new(PiStore::Flat(dir.path().to_path_buf()));
+        let found = src.discover().unwrap();
+        assert_eq!(
+            found,
+            [dir.path().join("2026-07-06T09-23-55-929Z_abc.jsonl")]
         );
     }
 
     #[test]
     fn cwd_comes_from_the_session_line_only() {
-        let src = Pi::new(PathBuf::new());
+        let src = Pi::new(PiStore::Flat(PathBuf::new()));
         assert_eq!(
             src.hint(r#"{"type":"session","id":"x","cwd":"/w"}"#)
                 .cwd
