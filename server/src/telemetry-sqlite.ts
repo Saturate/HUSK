@@ -1,4 +1,5 @@
 import { getDb } from "./db.js";
+import { type UpsertSpanParams, mergeSpan } from "./span-merge.js";
 import type {
 	CreateSpanParams,
 	DailyCost,
@@ -203,6 +204,133 @@ export class SqliteTelemetryProvider implements TelemetryProvider {
 
 		values.push(spanId);
 		db.query(`UPDATE spans SET ${sets.join(", ")} WHERE span_id = ?`).run(...values);
+	}
+
+	// --- Merge-safe ingest ---
+
+	async ensureTrace(params: StartTraceParams): Promise<TraceRow> {
+		const db = getDb();
+		const startedAt = params.startedAt ?? null;
+
+		return db.transaction(() => {
+			const existing = db
+				.query<TraceRow, [string]>("SELECT * FROM traces WHERE trace_id = ?")
+				.get(params.traceId);
+
+			if (!existing) {
+				db.query(
+					`INSERT INTO traces (id, trace_id, api_key_id, project, git_branch, model, agent_type, started_at)
+					 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+				).run(
+					crypto.randomUUID(),
+					params.traceId,
+					params.apiKeyId,
+					params.project ?? null,
+					params.gitBranch ?? null,
+					params.model ?? null,
+					params.agentType ?? null,
+					startedAt ?? new Date().toISOString(),
+				);
+			} else {
+				db.query(
+					`UPDATE traces SET
+						project = COALESCE(project, $project),
+						git_branch = COALESCE(git_branch, $branch),
+						model = COALESCE(model, $model),
+						agent_type = COALESCE(agent_type, $agent),
+						started_at = CASE WHEN $started IS NOT NULL AND $started < started_at
+							THEN $started ELSE started_at END
+					 WHERE trace_id = $trace`,
+				).run({
+					$project: params.project ?? null,
+					$branch: params.gitBranch ?? null,
+					$model: params.model ?? null,
+					$agent: params.agentType ?? null,
+					$started: startedAt,
+					$trace: params.traceId,
+				});
+			}
+
+			const row = db
+				.query<TraceRow, [string]>("SELECT * FROM traces WHERE trace_id = ?")
+				.get(params.traceId);
+			if (!row) throw new Error("Failed to ensure trace");
+			return row;
+		})();
+	}
+
+	async upsertSpan(params: UpsertSpanParams): Promise<SpanRow> {
+		const db = getDb();
+
+		return db.transaction(() => {
+			const existing = db
+				.query<SpanRow, [string, string]>("SELECT * FROM spans WHERE trace_id = ? AND span_id = ?")
+				.get(params.traceId, params.spanId);
+			const { params: m, status } = mergeSpan(existing, params);
+			const values = [
+				m.parentSpanId ?? null,
+				m.name,
+				m.kind,
+				status,
+				m.startedAt,
+				m.endedAt ?? null,
+				m.durationMs ?? null,
+				m.toolName ?? null,
+				m.inputSummary ?? null,
+				m.exitCode ?? null,
+				m.outputSize ?? null,
+				m.model ?? null,
+				m.inputTokens ?? null,
+				m.outputTokens ?? null,
+				m.cacheReadTokens ?? null,
+				m.cacheCreateTokens ?? null,
+				m.costUsd ?? null,
+				m.attributes ? JSON.stringify(m.attributes) : null,
+				m.linkedTraceId ?? null,
+			];
+
+			const id = existing?.id ?? crypto.randomUUID();
+			if (existing) {
+				db.query(
+					`UPDATE spans SET parent_span_id = ?, name = ?, kind = ?, status = ?, started_at = ?,
+						ended_at = ?, duration_ms = ?, tool_name = ?, input_summary = ?, exit_code = ?,
+						output_size = ?, model = ?, input_tokens = ?, output_tokens = ?, cache_read_tokens = ?,
+						cache_create_tokens = ?, cost_usd = ?, attributes = ?, linked_trace_id = ?
+					 WHERE id = ?`,
+				).run(...values, id);
+			} else {
+				db.query(
+					`INSERT INTO spans (parent_span_id, name, kind, status, started_at, ended_at, duration_ms,
+						tool_name, input_summary, exit_code, output_size, model, input_tokens, output_tokens,
+						cache_read_tokens, cache_create_tokens, cost_usd, attributes, linked_trace_id,
+						id, trace_id, span_id)
+					 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				).run(...values, id, m.traceId, m.spanId);
+			}
+
+			const row = db.query<SpanRow, [string]>("SELECT * FROM spans WHERE id = ?").get(id);
+			if (!row) throw new Error("Failed to upsert span");
+			return row;
+		})();
+	}
+
+	async recomputeTraceTotals(traceId: string): Promise<void> {
+		getDb()
+			.query(
+				`UPDATE traces SET
+					total_turns = (SELECT COUNT(*) FROM spans WHERE trace_id = $t AND kind = 'turn'),
+					total_input_tokens = (SELECT COALESCE(SUM(input_tokens), 0) FROM spans WHERE trace_id = $t AND kind = 'turn'),
+					total_output_tokens = (SELECT COALESCE(SUM(output_tokens), 0) FROM spans WHERE trace_id = $t AND kind = 'turn'),
+					total_cache_read_tokens = (SELECT COALESCE(SUM(cache_read_tokens), 0) FROM spans WHERE trace_id = $t AND kind = 'turn'),
+					total_cache_create_tokens = (SELECT COALESCE(SUM(cache_create_tokens), 0) FROM spans WHERE trace_id = $t AND kind = 'turn'),
+					total_cost_usd = (SELECT COALESCE(SUM(cost_usd), 0) FROM spans WHERE trace_id = $t AND kind = 'turn'),
+					total_tool_calls = (SELECT COUNT(*) FROM spans WHERE trace_id = $t AND kind = 'tool'),
+					total_tool_failures = (SELECT COUNT(*) FROM spans WHERE trace_id = $t AND kind = 'tool' AND status = 'error'),
+					model = COALESCE((SELECT model FROM spans WHERE trace_id = $t AND kind = 'turn' AND model IS NOT NULL
+						ORDER BY started_at DESC LIMIT 1), model)
+				 WHERE trace_id = $t`,
+			)
+			.run({ $t: traceId });
 	}
 
 	// --- Query ---

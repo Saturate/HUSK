@@ -308,6 +308,15 @@ export function initDb(path?: string): Database {
 		"CREATE INDEX IF NOT EXISTS idx_spans_tool ON spans(tool_name) WHERE tool_name IS NOT NULL",
 	);
 	db.run("CREATE INDEX IF NOT EXISTS idx_spans_started ON spans(started_at)");
+	// Merge-safe ingest upserts spans by (trace_id, span_id). Databases that
+	// already hold duplicates (random IDs from replayed OTLP batches) keep working
+	// without the index: upserts run in a transaction, so they stay correct.
+	const hasDuplicateSpans = db
+		.query("SELECT 1 FROM spans GROUP BY trace_id, span_id HAVING COUNT(*) > 1 LIMIT 1")
+		.get();
+	if (!hasDuplicateSpans) {
+		db.run("CREATE UNIQUE INDEX IF NOT EXISTS idx_spans_trace_span ON spans(trace_id, span_id)");
+	}
 
 	// Migration: add compression tracking to traces
 	const traceCols = db.query<{ name: string }, []>("PRAGMA table_info(traces)").all();

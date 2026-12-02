@@ -1,4 +1,5 @@
 import { getLogger } from "@logtape/logtape";
+import type { UpsertSpanParams } from "./span-merge.js";
 
 const log = getLogger(["husk", "telemetry"]);
 
@@ -198,6 +199,15 @@ export interface TelemetryProvider {
 	endTrace(traceId: string, totals: TraceTotals): Promise<void>;
 	createSpan(params: CreateSpanParams): Promise<SpanRow>;
 	updateSpan(spanId: string, updates: SpanUpdates): Promise<void>;
+
+	// Merge-safe ingest: several sources (OTel, session logs) describe the same
+	// session, so writes must be idempotent and order-independent.
+	/** Create the trace if missing; otherwise fill null fields and move started_at earlier. */
+	ensureTrace(params: StartTraceParams): Promise<TraceRow>;
+	/** Insert or merge a span keyed by (trace_id, span_id). */
+	upsertSpan(params: UpsertSpanParams): Promise<SpanRow>;
+	/** Derive trace totals from its spans instead of incrementing them. */
+	recomputeTraceTotals(traceId: string): Promise<void>;
 
 	// Query
 	getTrace(traceId: string): Promise<TraceRow | null>;

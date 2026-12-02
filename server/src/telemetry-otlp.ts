@@ -1,4 +1,5 @@
 import { getLogger } from "@logtape/logtape";
+import type { UpsertSpanParams } from "./span-merge.js";
 import { SqliteTelemetryProvider } from "./telemetry-sqlite.js";
 import type {
 	CreateSpanParams,
@@ -158,6 +159,20 @@ export class OtlpTelemetryProvider implements TelemetryProvider {
 
 	async updateSpan(spanId: string, updates: SpanUpdates): Promise<void> {
 		await this.sqlite.updateSpan(spanId, updates);
+	}
+
+	ensureTrace(params: StartTraceParams): Promise<TraceRow> {
+		return this.sqlite.ensureTrace(params);
+	}
+
+	async upsertSpan(params: UpsertSpanParams): Promise<SpanRow> {
+		const span = await this.sqlite.upsertSpan(params);
+		this.enqueueSpan(span);
+		return span;
+	}
+
+	recomputeTraceTotals(traceId: string): Promise<void> {
+		return this.sqlite.recomputeTraceTotals(traceId);
 	}
 
 	// --- Query (delegate to SQLite) ---

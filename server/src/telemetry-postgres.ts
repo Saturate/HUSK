@@ -1,3 +1,4 @@
+import { type UpsertSpanParams, mergeSpan } from "./span-merge.js";
 import type {
 	CreateSpanParams,
 	DailyCost,
@@ -252,6 +253,101 @@ export class PostgresTelemetryProvider implements TelemetryProvider {
 			`UPDATE spans SET ${sets.map((s) => s.replace(/\$\{(\w+)\}/g, (_, k) => `$${Object.keys(values).indexOf(k) + 1}`)).join(", ")} WHERE span_id = $${Object.keys(values).length + 1}`,
 			[...Object.values(values), spanId],
 		);
+	}
+
+	// --- Merge-safe ingest ---
+
+	async ensureTrace(params: StartTraceParams): Promise<TraceRow> {
+		const startedAt = params.startedAt ?? null;
+		const rows = await this.sql<Record<string, unknown>[]>`
+			INSERT INTO traces (id, trace_id, api_key_id, project, git_branch, model, agent_type, started_at)
+			VALUES (${crypto.randomUUID()}, ${params.traceId}, ${params.apiKeyId}, ${params.project ?? null},
+				${params.gitBranch ?? null}, ${params.model ?? null}, ${params.agentType ?? null},
+				${startedAt ?? new Date().toISOString()})
+			ON CONFLICT (trace_id) DO UPDATE SET
+				project = COALESCE(traces.project, EXCLUDED.project),
+				git_branch = COALESCE(traces.git_branch, EXCLUDED.git_branch),
+				model = COALESCE(traces.model, EXCLUDED.model),
+				agent_type = COALESCE(traces.agent_type, EXCLUDED.agent_type),
+				started_at = CASE WHEN ${startedAt}::timestamptz IS NOT NULL
+					AND ${startedAt}::timestamptz < traces.started_at
+					THEN ${startedAt}::timestamptz ELSE traces.started_at END
+			RETURNING *
+		`;
+		return this.normalizeTrace(rows[0] as Record<string, unknown>);
+	}
+
+	async upsertSpan(params: UpsertSpanParams): Promise<SpanRow> {
+		return this.sql.begin(async (tx: Sql) => {
+			// Serialises concurrent writers of the same span without needing the
+			// unique index, which older databases with duplicates cannot get.
+			await tx`SELECT pg_advisory_xact_lock(hashtext(${`${params.traceId}|${params.spanId}`}))`;
+			const found = await tx<Record<string, unknown>[]>`
+				SELECT * FROM spans WHERE trace_id = ${params.traceId} AND span_id = ${params.spanId} LIMIT 1
+			`;
+			const existing =
+				found.length > 0 ? this.normalizeSpan(found[0] as Record<string, unknown>) : null;
+			const { params: m, status } = mergeSpan(existing, params);
+			const attrs = m.attributes ? JSON.stringify(m.attributes) : null;
+			const id = existing?.id ?? crypto.randomUUID();
+
+			const rows = existing
+				? await tx<Record<string, unknown>[]>`
+					UPDATE spans SET parent_span_id = ${m.parentSpanId ?? null}, name = ${m.name},
+						kind = ${m.kind}, status = ${status}, started_at = ${m.startedAt},
+						ended_at = ${m.endedAt ?? null}, duration_ms = ${m.durationMs ?? null},
+						tool_name = ${m.toolName ?? null}, input_summary = ${m.inputSummary ?? null},
+						exit_code = ${m.exitCode ?? null}, output_size = ${m.outputSize ?? null},
+						model = ${m.model ?? null}, input_tokens = ${m.inputTokens ?? null},
+						output_tokens = ${m.outputTokens ?? null}, cache_read_tokens = ${m.cacheReadTokens ?? null},
+						cache_create_tokens = ${m.cacheCreateTokens ?? null}, cost_usd = ${m.costUsd ?? null},
+						attributes = ${attrs}::jsonb, linked_trace_id = ${m.linkedTraceId ?? null}
+					WHERE id = ${id}
+					RETURNING *`
+				: await tx<Record<string, unknown>[]>`
+					INSERT INTO spans (id, trace_id, span_id, parent_span_id, name, kind, status, started_at,
+						ended_at, duration_ms, tool_name, input_summary, exit_code, output_size, model,
+						input_tokens, output_tokens, cache_read_tokens, cache_create_tokens, cost_usd,
+						attributes, linked_trace_id)
+					VALUES (${id}, ${m.traceId}, ${m.spanId}, ${m.parentSpanId ?? null}, ${m.name}, ${m.kind},
+						${status}, ${m.startedAt}, ${m.endedAt ?? null}, ${m.durationMs ?? null},
+						${m.toolName ?? null}, ${m.inputSummary ?? null}, ${m.exitCode ?? null},
+						${m.outputSize ?? null}, ${m.model ?? null}, ${m.inputTokens ?? null},
+						${m.outputTokens ?? null}, ${m.cacheReadTokens ?? null}, ${m.cacheCreateTokens ?? null},
+						${m.costUsd ?? null}, ${attrs}::jsonb, ${m.linkedTraceId ?? null})
+					RETURNING *`;
+			return this.normalizeSpan(rows[0] as Record<string, unknown>);
+		});
+	}
+
+	async recomputeTraceTotals(traceId: string): Promise<void> {
+		await this.sql`
+			UPDATE traces t SET
+				total_turns = s.turns,
+				total_input_tokens = s.input_tokens,
+				total_output_tokens = s.output_tokens,
+				total_cache_read_tokens = s.cache_read_tokens,
+				total_cache_create_tokens = s.cache_create_tokens,
+				total_cost_usd = s.cost_usd,
+				total_tool_calls = s.tool_calls,
+				total_tool_failures = s.tool_failures,
+				model = COALESCE(s.last_model, t.model)
+			FROM (
+				SELECT
+					COUNT(*) FILTER (WHERE kind = 'turn') AS turns,
+					COALESCE(SUM(input_tokens) FILTER (WHERE kind = 'turn'), 0) AS input_tokens,
+					COALESCE(SUM(output_tokens) FILTER (WHERE kind = 'turn'), 0) AS output_tokens,
+					COALESCE(SUM(cache_read_tokens) FILTER (WHERE kind = 'turn'), 0) AS cache_read_tokens,
+					COALESCE(SUM(cache_create_tokens) FILTER (WHERE kind = 'turn'), 0) AS cache_create_tokens,
+					COALESCE(SUM(cost_usd) FILTER (WHERE kind = 'turn'), 0) AS cost_usd,
+					COUNT(*) FILTER (WHERE kind = 'tool') AS tool_calls,
+					COUNT(*) FILTER (WHERE kind = 'tool' AND status = 'error') AS tool_failures,
+					(SELECT model FROM spans WHERE trace_id = ${traceId} AND kind = 'turn' AND model IS NOT NULL
+						ORDER BY started_at DESC LIMIT 1) AS last_model
+				FROM spans WHERE trace_id = ${traceId}
+			) s
+			WHERE t.trace_id = ${traceId}
+		`;
 	}
 
 	// --- Query ---
