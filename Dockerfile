@@ -17,13 +17,14 @@ COPY plugins/opencode/package.json plugins/opencode/package.json
 COPY website/package.json website/package.json
 RUN bun install --frozen-lockfile
 
-# Copy source and build the web UI
+# Build the web UI (it needs only the shared UI package, not the server)
 COPY biome.json ./
-COPY server/ server/
 COPY packages/ui/ packages/ui/
 COPY apps/web/ apps/web/
-
 RUN cd apps/web && bun run build
+
+# Server source, copied after the UI build so server changes don't rebuild it
+COPY server/ server/
 
 # ── Stage 2: Production-only deps ────────────────────────────
 FROM oven/bun:1.4.4 AS deps
@@ -40,7 +41,9 @@ COPY packages/telemetry-core/package.json packages/telemetry-core/package.json
 COPY plugins/claude-code/package.json plugins/claude-code/package.json
 COPY plugins/opencode/package.json plugins/opencode/package.json
 COPY website/package.json website/package.json
-RUN bun install --frozen-lockfile --production
+# Only the server's dependency graph: the UI is already bundled into dist,
+# and the docs site, CLI and plugins are not part of the image.
+RUN bun install --frozen-lockfile --production --filter @husk/server
 
 # ── Stage 3: Production (Alpine) ─────────────────────────────
 FROM oven/bun:1.4.4-alpine
