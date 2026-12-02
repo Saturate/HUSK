@@ -267,7 +267,12 @@ impl Relay {
                     tracing::error!("server rejected spooled {}: {status}", entry.path.display());
                     let mut rejected = entry.path.clone().into_os_string();
                     rejected.push(".rejected");
-                    std::fs::rename(&entry.path, rejected)?;
+                    // The size cap may have removed it meanwhile; that's fine.
+                    if let Err(e) = std::fs::rename(&entry.path, rejected)
+                        && e.kind() != std::io::ErrorKind::NotFound
+                    {
+                        return Err(e.into());
+                    }
                 }
                 Forward::Unavailable => blocked.push(entry.signal),
             }

@@ -8,7 +8,10 @@ export interface UpsertSpanParams extends CreateSpanParams {
 	status?: "ok" | "error";
 }
 
-type MergeField = Exclude<keyof CreateSpanParams, "traceId" | "spanId" | "kind" | "attributes">;
+type MergeField = Exclude<
+	keyof CreateSpanParams,
+	"traceId" | "spanId" | "kind" | "attributes" | "status"
+>;
 
 /**
  * Which source wins when both report a value. OTel carries what the tool

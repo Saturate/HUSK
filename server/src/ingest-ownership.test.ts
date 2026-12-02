@@ -69,6 +69,40 @@ function spanCount(): number {
 	);
 }
 
+describe("resending a batch is safe", () => {
+	const span = (id: string, extra: Record<string, unknown> = {}) => ({
+		trace_id: traceId,
+		span_id: id,
+		name: "tool/Bash",
+		kind: "tool",
+		started_at: "2026-12-01T10:00:00Z",
+		...extra,
+	});
+
+	test("/telemetry/ingest/spans counts already-stored spans as done and stores the rest", async () => {
+		const first = await post(victim.raw, "/telemetry/ingest/spans", {
+			spans: [span("bbbb000000000001")],
+		});
+		expect(first.status).toBe(201);
+		const resend = await post(victim.raw, "/telemetry/ingest/spans", {
+			spans: [span("bbbb000000000001"), span("bbbb000000000002")],
+		});
+		expect(resend.status).toBe(201);
+		expect(await resend.json()).toEqual({ created: 1, existing: 1 });
+		expect(spanCount()).toBe(3);
+	});
+
+	test("error status is stored with the span, not patched afterwards", async () => {
+		await post(victim.raw, "/telemetry/ingest/spans", {
+			spans: [span("bbbb000000000003", { status: "error" })],
+		});
+		const stored = (await telemetry.getSpansForTrace(traceId)).find(
+			(s) => s.span_id === "bbbb000000000003",
+		);
+		expect(stored?.status).toBe("error");
+	});
+});
+
 describe("legacy ingest routes enforce trace ownership", () => {
 	test("/telemetry/ingest/spans refuses another user's trace", async () => {
 		const res = await post(attacker.raw, "/telemetry/ingest/spans", {

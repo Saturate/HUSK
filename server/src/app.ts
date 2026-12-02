@@ -153,9 +153,9 @@ app.onError((err, c) => {
 	// Lock contention or a dropped database connection: tell clients to retry
 	// (OTLP exporters and the relay only retry 429/502/503/504).
 	if (isTransientDbError(err)) {
-		log.warn("Transient storage error, asking client to retry: {error}", { error: err.message });
+		log.warn("Transient error, asking client to retry: {error}", { error: err });
 		c.header("Retry-After", "5");
-		return c.json({ error: "Storage temporarily unavailable." }, 503);
+		return c.json({ error: "Temporarily unavailable, retry later." }, 503);
 	}
 	if (err instanceof SyntaxError && err.message.includes("JSON")) {
 		return c.json({ error: "Invalid JSON in request body." }, 400);

@@ -117,10 +117,10 @@ export class SqliteTelemetryProvider implements TelemetryProvider {
 		const id = crypto.randomUUID();
 
 		db.query(
-			`INSERT INTO spans (id, trace_id, span_id, parent_span_id, name, kind, started_at, ended_at, duration_ms,
+			`INSERT INTO spans (id, trace_id, span_id, parent_span_id, name, kind, status, started_at, ended_at, duration_ms,
 				tool_name, input_summary, exit_code, output_size, model,
 				input_tokens, output_tokens, cache_read_tokens, cache_create_tokens, cost_usd, attributes, linked_trace_id)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		).run(
 			id,
 			params.traceId,
@@ -128,6 +128,7 @@ export class SqliteTelemetryProvider implements TelemetryProvider {
 			params.parentSpanId ?? null,
 			params.name,
 			params.kind,
+			params.status ?? "ok",
 			params.startedAt,
 			params.endedAt ?? null,
 			params.durationMs ?? null,

@@ -98,6 +98,15 @@ export class PostgresTelemetryProvider implements TelemetryProvider {
 		await this
 			.sql`CREATE INDEX IF NOT EXISTS idx_spans_tool ON spans(tool_name) WHERE tool_name IS NOT NULL`;
 		await this.sql`CREATE INDEX IF NOT EXISTS idx_spans_started ON spans(started_at)`;
+		// Same rule as SQLite: only when no duplicates exist yet, so older
+		// databases aren't rewritten; upserts stay correct without it.
+		const dup = await this.sql`
+			SELECT 1 FROM spans GROUP BY trace_id, span_id HAVING COUNT(*) > 1 LIMIT 1
+		`;
+		if (dup.length === 0) {
+			await this
+				.sql`CREATE UNIQUE INDEX IF NOT EXISTS idx_spans_trace_span ON spans(trace_id, span_id)`;
+		}
 
 		await this.sql`
 			CREATE TABLE IF NOT EXISTS telemetry_metrics (
@@ -180,20 +189,24 @@ export class PostgresTelemetryProvider implements TelemetryProvider {
 		const attrs = params.attributes ? JSON.stringify(params.attributes) : null;
 
 		const rows = await this.sql<SpanRow[]>`
-			INSERT INTO spans (id, trace_id, span_id, parent_span_id, name, kind, started_at, ended_at,
+			INSERT INTO spans (id, trace_id, span_id, parent_span_id, name, kind, status, started_at, ended_at,
 				duration_ms, tool_name, input_summary, exit_code, output_size, model,
 				input_tokens, output_tokens, cache_read_tokens, cache_create_tokens, cost_usd,
 				attributes, linked_trace_id)
 			VALUES (${id}, ${params.traceId}, ${params.spanId}, ${params.parentSpanId ?? null},
-				${params.name}, ${params.kind}, ${params.startedAt}, ${params.endedAt ?? null},
+				${params.name}, ${params.kind}, ${params.status ?? "ok"}, ${params.startedAt}, ${params.endedAt ?? null},
 				${params.durationMs ?? null}, ${params.toolName ?? null}, ${params.inputSummary ?? null},
 				${params.exitCode ?? null}, ${params.outputSize ?? null}, ${params.model ?? null},
 				${params.inputTokens ?? null}, ${params.outputTokens ?? null},
 				${params.cacheReadTokens ?? null}, ${params.cacheCreateTokens ?? null},
 				${params.costUsd ?? null}, ${attrs}::jsonb, ${params.linkedTraceId ?? null})
+			ON CONFLICT DO NOTHING
 			RETURNING *
 		`;
-		return this.normalizeSpan(rows[0] as Record<string, unknown>);
+		const row = rows[0];
+		// Already stored (unique (trace_id, span_id)): report it the way SQLite does.
+		if (!row) throw Object.assign(new Error("span already exists"), { code: "23505" });
+		return this.normalizeSpan(row as Record<string, unknown>);
 	}
 
 	async updateSpan(traceId: string, spanId: string, updates: SpanUpdates): Promise<void> {

@@ -36,7 +36,7 @@ pub async fn run(
         spool_max_bytes: cfg.spool_max_bytes,
     })?;
 
-    let relay_tasks = match opts.relay_addr {
+    let mut relay_tasks = match opts.relay_addr {
         Some(addr) => {
             let listener = tokio::net::TcpListener::bind(addr)
                 .await
@@ -53,7 +53,6 @@ pub async fn run(
         None => vec![],
     };
     // Also with --no-relay: requests spooled on an earlier run still go out.
-    let mut relay_tasks = relay_tasks;
     relay_tasks.push(tokio::spawn(
         relay.clone().run_drain(Duration::from_secs(5)),
     ));

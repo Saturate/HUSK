@@ -93,6 +93,8 @@ export interface TraceTotals {
 export interface CreateSpanParams {
 	traceId: string;
 	spanId: string;
+	/** Defaults to "ok". Set here rather than patched afterwards, so a retried insert can't lose it. */
+	status?: "ok" | "error";
 	parentSpanId?: string | null;
 	name: string;
 	kind: SpanKind;

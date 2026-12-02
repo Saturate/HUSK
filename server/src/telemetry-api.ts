@@ -1,6 +1,7 @@
 import { getLogger } from "@logtape/logtape";
 import { Hono } from "hono";
 import { bearerKeyMiddleware, jwtMiddleware } from "./auth.js";
+import { isUniqueViolation } from "./db-errors.js";
 import type { AppEnv } from "./env.js";
 import { handleEventsIngest } from "./ingest-events.js";
 import { getCachedFindings, scanLogFiles, scanRecentTraces, scanTrace } from "./secret-scanner.js";
@@ -121,6 +122,7 @@ ingestApi.post("/spans", async (c) => {
 	const apiKeyId = c.get("apiKey").id;
 	const access = new Map<string, TraceAccess>();
 	let rejected = 0;
+	let existing = 0;
 	const created: string[] = [];
 	for (const s of body.spans) {
 		if (!s.trace_id || !s.span_id || !s.name || !s.kind || !s.started_at) {
@@ -140,37 +142,48 @@ ingestApi.post("/spans", async (c) => {
 			continue;
 		}
 
-		const span = await provider.createSpan({
-			traceId: s.trace_id,
-			spanId: s.span_id,
-			parentSpanId: s.parent_span_id,
-			name: s.name,
-			kind: s.kind as Parameters<typeof provider.createSpan>[0]["kind"],
-			startedAt: s.started_at,
-			endedAt: s.ended_at,
-			durationMs: s.duration_ms,
-			toolName: s.tool_name,
-			inputSummary: s.input_summary,
-			exitCode: s.exit_code,
-			outputSize: s.output_size,
-			model: s.model,
-			inputTokens: s.input_tokens,
-			outputTokens: s.output_tokens,
-			cacheReadTokens: s.cache_read_tokens,
-			cacheCreateTokens: s.cache_create_tokens,
-			costUsd: s.cost_usd,
-			attributes: s.attributes,
-		});
-
-		if (s.status === "error") {
-			await provider.updateSpan(s.trace_id, s.span_id, { status: "error" });
+		let span: Awaited<ReturnType<typeof provider.createSpan>>;
+		try {
+			span = await provider.createSpan({
+				traceId: s.trace_id,
+				status: s.status === "error" ? "error" : "ok",
+				spanId: s.span_id,
+				parentSpanId: s.parent_span_id,
+				name: s.name,
+				kind: s.kind as Parameters<typeof provider.createSpan>[0]["kind"],
+				startedAt: s.started_at,
+				endedAt: s.ended_at,
+				durationMs: s.duration_ms,
+				toolName: s.tool_name,
+				inputSummary: s.input_summary,
+				exitCode: s.exit_code,
+				outputSize: s.output_size,
+				model: s.model,
+				inputTokens: s.input_tokens,
+				outputTokens: s.output_tokens,
+				cacheReadTokens: s.cache_read_tokens,
+				cacheCreateTokens: s.cache_create_tokens,
+				costUsd: s.cost_usd,
+				attributes: s.attributes,
+			});
+		} catch (err) {
+			// A resend after a timeout or a 503: the span is already stored.
+			if (isUniqueViolation(err)) {
+				existing++;
+				continue;
+			}
+			throw err;
 		}
 
 		created.push(span.id);
 	}
 
 	return c.json(
-		rejected > 0 ? { created: created.length, rejected } : { created: created.length },
+		{
+			created: created.length,
+			...(existing > 0 ? { existing } : {}),
+			...(rejected > 0 ? { rejected } : {}),
+		},
 		201,
 	);
 });

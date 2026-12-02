@@ -1,3 +1,13 @@
+/** The row is already stored (unique constraint): a resend, not a failure. */
+export function isUniqueViolation(err: unknown): boolean {
+	if (typeof err === "object" && err !== null && "code" in err && typeof err.code === "string") {
+		if (err.code === "23505" || err.code.startsWith("SQLITE_CONSTRAINT_UNIQUE")) return true;
+		if (err.code.startsWith("SQLITE_CONSTRAINT_PRIMARYKEY")) return true;
+	}
+	const message = err instanceof Error ? err.message : String(err);
+	return /UNIQUE constraint failed|duplicate key value/i.test(message);
+}
+
 /**
  * Whether a storage error is worth retrying the whole request for (lock
  * contention, a dropped connection) rather than a problem with one record.
