@@ -73,6 +73,8 @@ fn env(server_url: &str) -> Env {
         sources: vec!["claude-code".into()],
         exclude_paths: vec![],
         max_batch_bytes: 1 << 20,
+        spool_max_bytes: 1 << 20,
+        relay_listen: "127.0.0.1:0".parse().unwrap(),
     };
     Env {
         _dir: dir,
@@ -286,4 +288,46 @@ async fn a_rewritten_file_becomes_a_new_stream() {
     let last = sent_events(&stub).pop().unwrap();
     assert_eq!(last["file"], "projects/-Users-me-app/s1.jsonl#1");
     assert_eq!(last["offset"], 0);
+}
+
+#[tokio::test]
+async fn run_ships_new_lines_as_they_are_written() {
+    let (url, stub) = start_stub().await;
+    let e = env(&url);
+    let main = e.claude.join("projects/-Users-me-app/s1.jsonl");
+    append(&main, &format!("{}\n", line(1)));
+
+    let cfg = e.cfg.clone();
+    let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
+    let handle = tokio::spawn(async move {
+        let shipper = Shipper::new(&cfg.server_url, &cfg.api_key, &cfg.host).unwrap();
+        let opts = husk_collector::daemon::RunOptions {
+            interval: Duration::from_millis(50),
+            relay_addr: None,
+        };
+        husk_collector::daemon::run(&cfg, &shipper, opts, async {
+            let _ = stop_rx.await;
+        })
+        .await
+    });
+
+    let wait_for = |n: usize| {
+        let stub = stub.clone();
+        async move {
+            for _ in 0..100 {
+                if sent_events(&stub).len() >= n {
+                    return true;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            false
+        }
+    };
+    assert!(wait_for(1).await, "first line not shipped");
+    append(&main, &format!("{}\n", line(2)));
+    assert!(wait_for(2).await, "appended line not shipped");
+
+    stop_tx.send(()).unwrap();
+    handle.await.unwrap().unwrap();
+    assert_eq!(sent_events(&stub).len(), 2);
 }

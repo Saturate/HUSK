@@ -5,6 +5,10 @@ use serde::Deserialize;
 
 /// Server body cap is 16 MB; staying well under leaves room for JSON escaping.
 pub const DEFAULT_MAX_BATCH_BYTES: usize = 4 * 1024 * 1024;
+/// Bounds disk use while the server is down for a long time.
+pub const DEFAULT_SPOOL_MAX_BYTES: u64 = 512 * 1024 * 1024;
+/// The standard OTLP/HTTP port, so tools' default endpoint works.
+pub const DEFAULT_RELAY_LISTEN: &str = "127.0.0.1:4318";
 
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -18,6 +22,8 @@ pub struct Config {
     pub sources: Vec<String>,
     pub exclude_paths: Vec<PathBuf>,
     pub max_batch_bytes: usize,
+    pub spool_max_bytes: u64,
+    pub relay_listen: std::net::SocketAddr,
 }
 
 impl Config {
@@ -46,6 +52,8 @@ struct CollectorSection {
     sources: Option<Vec<String>>,
     exclude_paths: Option<Vec<String>>,
     max_batch_bytes: Option<usize>,
+    spool_max_bytes: Option<u64>,
+    relay_listen: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -122,6 +130,13 @@ pub fn load(server_url_override: Option<String>) -> Result<Config> {
         bail!("API key does not look like a HUSK key (expected husk_ prefix)");
     }
 
+    let relay_listen: std::net::SocketAddr = section
+        .relay_listen
+        .as_deref()
+        .unwrap_or(DEFAULT_RELAY_LISTEN)
+        .parse()
+        .context("[collector] relay_listen must be host:port")?;
+
     Ok(Config {
         server_url: server_url.trim_end_matches('/').to_string(),
         api_key,
@@ -138,6 +153,8 @@ pub fn load(server_url_override: Option<String>) -> Result<Config> {
             .map(|p| expand_tilde(p, &home))
             .collect(),
         max_batch_bytes: section.max_batch_bytes.unwrap_or(DEFAULT_MAX_BATCH_BYTES),
+        spool_max_bytes: section.spool_max_bytes.unwrap_or(DEFAULT_SPOOL_MAX_BYTES),
+        relay_listen,
     })
 }
 
@@ -166,6 +183,8 @@ mod tests {
             sources: vec![],
             exclude_paths: vec!["/Users/me/code/secret".into()],
             max_batch_bytes: 1,
+            spool_max_bytes: 1,
+            relay_listen: DEFAULT_RELAY_LISTEN.parse().unwrap(),
         };
         assert!(cfg.is_excluded(Path::new("/Users/me/code/secret/a.jsonl")));
         assert!(!cfg.is_excluded(Path::new("/Users/me/code/secret-other/a.jsonl")));

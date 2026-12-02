@@ -12,7 +12,7 @@ pub struct LineHint {
 }
 
 /// A tool whose session logs are append-only files under one root.
-pub trait FileSource {
+pub trait FileSource: Send + Sync {
     /// Must match the server's parser registry key.
     fn name(&self) -> &'static str;
     fn root(&self) -> &Path;
