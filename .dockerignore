@@ -1,7 +1,7 @@
 node_modules/
 server/node_modules/
-server/ui/node_modules/
-server/ui/dist/
+apps/*/node_modules/
+apps/*/dist/
 server/data/
 *.db
 *.db-wal

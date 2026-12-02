@@ -1,3 +1,4 @@
+import { join, relative, resolve } from "node:path";
 import { honoLogger } from "@logtape/hono";
 import { getLogger } from "@logtape/logtape";
 import { Hono } from "hono";
@@ -128,13 +129,17 @@ app.route("/", otlpReceiver);
 mountMcp(app);
 
 // Serve built UI static assets
-app.use("/assets/*", serveStatic({ root: "./ui/dist" }));
-app.use("/favicon.svg", serveStatic({ root: "./ui/dist", path: "favicon.svg" }));
+// The web app is built into apps/web/dist; Docker images and installs can
+// point elsewhere with HUSK_UI_DIR. serveStatic wants a path relative to cwd.
+const uiDir = process.env.HUSK_UI_DIR ?? resolve(import.meta.dir, "../../apps/web/dist");
+const uiRoot = relative(process.cwd(), uiDir) || ".";
+app.use("/assets/*", serveStatic({ root: uiRoot }));
+app.use("/favicon.svg", serveStatic({ root: uiRoot, path: "favicon.svg" }));
 
 // SPA fallback - serve index.html with nonce injected into script tags
 app.get("*", async (c) => {
 	try {
-		const html = await Bun.file("./ui/dist/index.html").text();
+		const html = await Bun.file(join(uiDir, "index.html")).text();
 		const nonce = c.get("secureHeadersNonce");
 		const nonced = html.replace(/<script /g, `<script nonce="${nonce}" `);
 		return c.html(nonced);

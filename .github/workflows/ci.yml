@@ -25,20 +25,17 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Install UI dependencies
-        run: cd server/ui && bun install --frozen-lockfile
-
       - name: Lint
-        run: cd server && bun run check
+        run: bun run lint --filter=@husk/server --filter=@husk/web
 
       - name: Type check
-        run: cd server && bun x tsc -b --noEmit
+        run: bun run typecheck --filter=@husk/server --filter=@husk/web
 
       - name: Test
-        run: cd server && bun test
+        run: bun run test --filter=@husk/server
 
       - name: Build UI
-        run: cd server && bun run build:ui
+        run: bun run build --filter=@husk/web
 
   cli:
     runs-on: ubuntu-latest

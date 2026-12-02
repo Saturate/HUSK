@@ -18,16 +18,17 @@ WORKDIR /app
 # website/ is in .dockerignore, so create a stub for bun workspace resolution
 COPY package.json bun.lock ./
 COPY server/package.json server/package.json
+COPY apps/web/package.json apps/web/package.json
 COPY cli/package.json cli/package.json
 COPY plugins/claude-code/package.json plugins/claude-code/package.json
 RUN mkdir -p website && echo '{"name":"@husk/website","private":true}' > website/package.json
 RUN bun install --no-save
 
-# Server UI deps + build
-COPY server/ui/package.json server/ui/bun.lock server/ui/
-RUN cd server/ui && bun install --frozen-lockfile
+# Web UI build
+COPY biome.json ./
 COPY server/ server/
-RUN cd server && bun run build:ui
+COPY apps/web/ apps/web/
+RUN cd apps/web && bun run build
 
 # ── Build CLI ────────────────────────────────────────────────
 COPY cli/ cli/
@@ -38,6 +39,8 @@ RUN cd cli && npx tsup
 # We simulate that by copying the repo contents.
 RUN mkdir -p /root/.husk/server && \
     cp -r /app/server /root/.husk/server/server && \
+    mkdir -p /root/.husk/server/apps/web && \
+    cp -r /app/apps/web/dist /root/.husk/server/apps/web/dist && \
     cp /app/package.json /root/.husk/server/package.json && \
     cp /app/bun.lock /root/.husk/server/bun.lock && \
     mkdir -p /root/.husk/server/node_modules && \

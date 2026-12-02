@@ -5,9 +5,9 @@
 	"scripts": {
 		"dev": "bun run --hot src/index.ts",
 		"start": "bun run src/index.ts",
-		"build:ui": "cd ui && bun install && bun run build",
 		"test": "bun test",
-		"check": "biome check ."
+		"typecheck": "tsc -b --noEmit",
+		"lint": "biome check ."
 	},
 	"dependencies": {
 		"@huggingface/transformers": "^3.8.1",
@@ -27,6 +27,7 @@
 	},
 	"devDependencies": {
 		"@biomejs/biome": "^1.9.4",
-		"@types/bun": "^1.2.4"
+		"@types/bun": "^1.2.4",
+		"typescript": "^5.9.3"
 	}
 }

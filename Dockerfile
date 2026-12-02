@@ -7,6 +7,7 @@ WORKDIR /app
 # files so bun can resolve the lockfile correctly
 COPY package.json bun.lock ./
 COPY server/package.json server/package.json
+COPY apps/web/package.json apps/web/package.json
 COPY cli/package.json cli/package.json
 COPY agent/package.json agent/package.json
 COPY packages/telemetry-core/package.json packages/telemetry-core/package.json
@@ -15,14 +16,12 @@ COPY plugins/opencode/package.json plugins/opencode/package.json
 COPY website/package.json website/package.json
 RUN bun install --frozen-lockfile
 
-# UI deps (separate lockfile)
-COPY server/ui/package.json server/ui/bun.lock server/ui/
-RUN cd server/ui && bun install --frozen-lockfile
-
-# Copy source and build UI
+# Copy source and build the web UI
+COPY biome.json ./
 COPY server/ server/
+COPY apps/web/ apps/web/
 
-RUN cd server && bun run build:ui
+RUN cd apps/web && bun run build
 
 # ── Stage 2: Production-only deps ────────────────────────────
 FROM oven/bun:1.4.4 AS deps
@@ -31,6 +30,7 @@ WORKDIR /app
 
 COPY package.json bun.lock ./
 COPY server/package.json server/package.json
+COPY apps/web/package.json apps/web/package.json
 COPY cli/package.json cli/package.json
 COPY agent/package.json agent/package.json
 COPY packages/telemetry-core/package.json packages/telemetry-core/package.json
@@ -58,8 +58,8 @@ COPY --from=deps /app/server/package.json ./package.json
 COPY --from=build /app/server/src ./src
 COPY --from=build /app/server/bunfig.toml ./bunfig.toml
 
-# Built UI assets
-COPY --from=build /app/server/ui/dist ./ui/dist
+# Built UI assets, where the server looks for them (../../apps/web/dist from src/)
+COPY --from=build /app/apps/web/dist /app/apps/web/dist
 
 # SQLite data volume
 RUN mkdir -p /data && chown husk:husk /data

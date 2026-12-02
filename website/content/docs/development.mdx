@@ -14,12 +14,14 @@ description: Local development setup, tests, and linting.
 # Start Qdrant + Ollama (server runs locally, not in Docker)
 docker compose -f docker-compose.dev.yml up -d
 
-# Install dependencies
+# Install dependencies (one Bun workspace for everything)
 bun install
-cd server/ui && bun install && cd ../..
 
 # Run server with hot reload
 cd server && bun run dev
+
+# Optional: web UI with Vite hot reload (proxies the API to :3000)
+cd apps/web && bun run dev
 ```
 
 The dev compose file starts only Qdrant and Ollama — the HUSK server runs directly on your machine for fast iteration.
@@ -27,13 +29,14 @@ The dev compose file starts only Qdrant and Ollama — the HUSK server runs dire
 ## Tests
 
 ```bash
-cd server && bun test
+bun run test        # every workspace, through Turborepo
+cd server && bun test  # just the server
 ```
 
 ## Lint and format
 
 ```bash
-cd server && bun run check
+bun run lint
 ```
 
 This runs Biome for linting and formatting.
@@ -42,9 +45,12 @@ This runs Biome for linting and formatting.
 
 ```
 HUSK/
+├── apps/
+│   └── web/          # Web UI (React + Vite), served by the server
 ├── server/           # Main HUSK server (Bun + Hono)
-│   ├── src/          # Server source code
-│   └── ui/           # Admin UI (separate lockfile)
+│   └── src/          # Server source code
+├── crates/
+│   └── collector/    # husk-collector (Rust)
 ├── plugins/
 │   └── claude-code/  # Claude Code plugin
 ├── website/          # Documentation site (Fumadocs)

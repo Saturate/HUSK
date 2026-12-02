@@ -1,12 +1,13 @@
 {
-	"name": "@husk/ui",
+	"name": "@husk/web",
 	"private": true,
 	"type": "module",
 	"scripts": {
 		"dev": "vite",
 		"build": "tsc -b && vite build",
-		"preview": "vite preview",
-		"check": "biome check ."
+		"typecheck": "tsc -b",
+		"lint": "biome check .",
+		"preview": "vite preview"
 	},
 	"dependencies": {
 		"@radix-ui/react-dialog": "^1.1.15",

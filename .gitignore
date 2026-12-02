@@ -4,10 +4,10 @@ server/data/
 *.db-wal
 *.db-shm
 dist/
-server/ui/dist/
 *.tsbuildinfo
 .env
 .mcp.json
 website/.next/
 website/.source/
 target/
+.turbo/
