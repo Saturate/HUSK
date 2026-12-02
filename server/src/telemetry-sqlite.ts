@@ -314,19 +314,46 @@ export class SqliteTelemetryProvider implements TelemetryProvider {
 		})();
 	}
 
+	async getSpanTraceIds(spanId: string): Promise<string[]> {
+		return getDb()
+			.query<{ trace_id: string }, [string]>(
+				"SELECT DISTINCT trace_id FROM spans WHERE span_id = ?",
+			)
+			.all(spanId)
+			.map((r) => r.trace_id);
+	}
+
 	async recomputeTraceTotals(traceId: string): Promise<void> {
+		// One row per request_id / tool_use_id: rows written before deterministic
+		// span IDs share these keys with their merged counterparts. Prefer the
+		// merged row (it has attributes.sources).
 		getDb()
 			.query(
-				`UPDATE traces SET
-					total_turns = (SELECT COUNT(*) FROM spans WHERE trace_id = $t AND kind = 'turn'),
-					total_input_tokens = (SELECT COALESCE(SUM(input_tokens), 0) FROM spans WHERE trace_id = $t AND kind = 'turn'),
-					total_output_tokens = (SELECT COALESCE(SUM(output_tokens), 0) FROM spans WHERE trace_id = $t AND kind = 'turn'),
-					total_cache_read_tokens = (SELECT COALESCE(SUM(cache_read_tokens), 0) FROM spans WHERE trace_id = $t AND kind = 'turn'),
-					total_cache_create_tokens = (SELECT COALESCE(SUM(cache_create_tokens), 0) FROM spans WHERE trace_id = $t AND kind = 'turn'),
-					total_cost_usd = (SELECT COALESCE(SUM(cost_usd), 0) FROM spans WHERE trace_id = $t AND kind = 'turn'),
-					total_tool_calls = (SELECT COUNT(*) FROM spans WHERE trace_id = $t AND kind = 'tool'),
-					total_tool_failures = (SELECT COUNT(*) FROM spans WHERE trace_id = $t AND kind = 'tool' AND status = 'error'),
-					model = COALESCE((SELECT model FROM spans WHERE trace_id = $t AND kind = 'turn' AND model IS NOT NULL
+				`WITH ranked AS (
+					SELECT kind, status, model, started_at, input_tokens, output_tokens,
+						cache_read_tokens, cache_create_tokens, cost_usd,
+						ROW_NUMBER() OVER (
+							PARTITION BY kind, COALESCE(
+								CASE kind
+									WHEN 'turn' THEN json_extract(attributes, '$.request_id')
+									WHEN 'tool' THEN json_extract(attributes, '$.tool_use_id')
+								END,
+								span_id)
+							ORDER BY (json_extract(attributes, '$.sources') IS NOT NULL) DESC, started_at
+						) AS rn
+					FROM spans WHERE trace_id = $t AND kind IN ('turn', 'tool')
+				),
+				s AS (SELECT * FROM ranked WHERE rn = 1)
+				UPDATE traces SET
+					total_turns = (SELECT COUNT(*) FROM s WHERE kind = 'turn'),
+					total_input_tokens = (SELECT COALESCE(SUM(input_tokens), 0) FROM s WHERE kind = 'turn'),
+					total_output_tokens = (SELECT COALESCE(SUM(output_tokens), 0) FROM s WHERE kind = 'turn'),
+					total_cache_read_tokens = (SELECT COALESCE(SUM(cache_read_tokens), 0) FROM s WHERE kind = 'turn'),
+					total_cache_create_tokens = (SELECT COALESCE(SUM(cache_create_tokens), 0) FROM s WHERE kind = 'turn'),
+					total_cost_usd = (SELECT COALESCE(SUM(cost_usd), 0) FROM s WHERE kind = 'turn'),
+					total_tool_calls = (SELECT COUNT(*) FROM s WHERE kind = 'tool'),
+					total_tool_failures = (SELECT COUNT(*) FROM s WHERE kind = 'tool' AND status = 'error'),
+					model = COALESCE((SELECT model FROM s WHERE kind = 'turn' AND model IS NOT NULL
 						ORDER BY started_at DESC LIMIT 1), model)
 				 WHERE trace_id = $t`,
 			)

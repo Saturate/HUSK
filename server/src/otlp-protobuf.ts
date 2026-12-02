@@ -87,6 +87,22 @@ export interface OtlpMetricsRequest {
 	}>;
 }
 
+// --- Element budget ---
+
+/**
+ * Upper bound on decoded objects (records, attributes, values, data points)
+ * per request. A real export batch holds a few hundred records with tens of
+ * attributes each; without a bound, a body of empty 2-byte entries turns a
+ * few MB into hundreds of MB of objects.
+ */
+export const MAX_DECODED_ELEMENTS = 100_000;
+let budget = 0;
+
+function spend(): void {
+	budget--;
+	if (budget < 0) throw new Error(`OTLP payload has more than ${MAX_DECODED_ELEMENTS} elements`);
+}
+
 // --- Wire reader ---
 
 const WIRE_VARINT = 0;
@@ -199,6 +215,7 @@ function readMessage(
 // --- Common ---
 
 function decodeAnyValue(buf: Uint8Array): OtlpAnyValue {
+	spend();
 	const out: OtlpAnyValue = {};
 	readMessage(buf, (field, wire, r) => {
 		if (field === 1 && wire === WIRE_LEN) out.stringValue = r.string();
@@ -233,6 +250,7 @@ function decodeAnyValue(buf: Uint8Array): OtlpAnyValue {
 }
 
 function decodeKeyValue(buf: Uint8Array): OtlpKeyValue {
+	spend();
 	const kv: OtlpKeyValue = { key: "", value: {} };
 	readMessage(buf, (field, wire, r) => {
 		if (field === 1 && wire === WIRE_LEN) kv.key = r.string();
@@ -269,6 +287,7 @@ function decodeScope(buf: Uint8Array): OtlpScope {
 // --- Logs ---
 
 function decodeLogRecord(buf: Uint8Array): OtlpLogRecord {
+	spend();
 	const rec: OtlpLogRecord = { attributes: [] };
 	readMessage(buf, (field, wire, r) => {
 		if (field === 1 && wire === WIRE_FIXED64) rec.timeUnixNano = r.fixed64().toString();
@@ -288,13 +307,16 @@ function decodeLogRecord(buf: Uint8Array): OtlpLogRecord {
 }
 
 export function decodeLogsRequest(buf: Uint8Array): OtlpLogsRequest {
+	budget = MAX_DECODED_ELEMENTS;
 	const out: OtlpLogsRequest = { resourceLogs: [] };
 	readMessage(buf, (field, wire, r) => {
 		if (field !== 1 || wire !== WIRE_LEN) return false;
+		spend();
 		const rl: OtlpLogsRequest["resourceLogs"][number] = { scopeLogs: [] };
 		readMessage(r.bytes(), (f, w, rr) => {
 			if (f === 1 && w === WIRE_LEN) rl.resource = decodeResource(rr.bytes());
 			else if (f === 2 && w === WIRE_LEN) {
+				spend();
 				const sl: { scope?: OtlpScope; logRecords: OtlpLogRecord[] } = { logRecords: [] };
 				readMessage(rr.bytes(), (f2, w2, r2) => {
 					if (f2 === 1 && w2 === WIRE_LEN) sl.scope = decodeScope(r2.bytes());
@@ -315,6 +337,7 @@ export function decodeLogsRequest(buf: Uint8Array): OtlpLogsRequest {
 // --- Metrics ---
 
 function decodeNumberDataPoint(buf: Uint8Array): OtlpNumberDataPoint {
+	spend();
 	const dp: OtlpNumberDataPoint = { attributes: [] };
 	readMessage(buf, (field, wire, r) => {
 		if (field === 7 && wire === WIRE_LEN) dp.attributes.push(decodeKeyValue(r.bytes()));
@@ -329,6 +352,7 @@ function decodeNumberDataPoint(buf: Uint8Array): OtlpNumberDataPoint {
 }
 
 function decodeHistogramDataPoint(buf: Uint8Array): OtlpHistogramDataPoint {
+	spend();
 	const dp: OtlpHistogramDataPoint = { attributes: [] };
 	readMessage(buf, (field, wire, r) => {
 		if (field === 9 && wire === WIRE_LEN) dp.attributes.push(decodeKeyValue(r.bytes()));
@@ -363,6 +387,7 @@ function decodeNumberPoints(buf: Uint8Array): {
 }
 
 function decodeMetric(buf: Uint8Array): OtlpMetric {
+	spend();
 	const m: OtlpMetric = { name: "" };
 	readMessage(buf, (field, wire, r) => {
 		if (field === 1 && wire === WIRE_LEN) m.name = r.string();
@@ -387,13 +412,16 @@ function decodeMetric(buf: Uint8Array): OtlpMetric {
 }
 
 export function decodeMetricsRequest(buf: Uint8Array): OtlpMetricsRequest {
+	budget = MAX_DECODED_ELEMENTS;
 	const out: OtlpMetricsRequest = { resourceMetrics: [] };
 	readMessage(buf, (field, wire, r) => {
 		if (field !== 1 || wire !== WIRE_LEN) return false;
+		spend();
 		const rm: OtlpMetricsRequest["resourceMetrics"][number] = { scopeMetrics: [] };
 		readMessage(r.bytes(), (f, w, rr) => {
 			if (f === 1 && w === WIRE_LEN) rm.resource = decodeResource(rr.bytes());
 			else if (f === 2 && w === WIRE_LEN) {
+				spend();
 				const sm: { scope?: OtlpScope; metrics: OtlpMetric[] } = { metrics: [] };
 				readMessage(rr.bytes(), (f2, w2, r2) => {
 					if (f2 === 1 && w2 === WIRE_LEN) sm.scope = decodeScope(r2.bytes());

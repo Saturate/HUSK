@@ -6,6 +6,7 @@ import { handleEventsIngest } from "./ingest-events.js";
 import { getCachedFindings, scanLogFiles, scanRecentTraces, scanTrace } from "./secret-scanner.js";
 import { getTelemetryProviderOrNull } from "./telemetry.js";
 import { compressTraceIfReady } from "./trace-compression-listener.js";
+import { type TraceAccess, traceAccess } from "./trace-ownership.js";
 
 const log = getLogger(["husk", "telemetry-api"]);
 
@@ -45,7 +46,12 @@ ingestApi.post("/traces", async (c) => {
 		return c.json({ error: "trace_id is required" }, 400);
 	}
 
+	const apiKeyId = c.get("apiKey").id;
+	const access = await traceAccess(provider, body.trace_id, apiKeyId);
+	if (access === "forbidden") return c.json({ error: "Trace belongs to another user" }, 403);
+
 	if (body.action === "end") {
+		if (access === "missing") return c.json({ error: "Trace not found" }, 404);
 		await provider.endTrace(body.trace_id, {
 			totalInputTokens: body.totals?.total_input_tokens,
 			totalOutputTokens: body.totals?.total_output_tokens,
@@ -61,9 +67,14 @@ ingestApi.post("/traces", async (c) => {
 		return c.json({ ok: true });
 	}
 
+	if (access === "allowed") {
+		const existing = await provider.getTrace(body.trace_id);
+		return c.json({ trace_id: body.trace_id, id: existing?.id }, 200);
+	}
+
 	const trace = await provider.startTrace({
 		traceId: body.trace_id,
-		apiKeyId: c.get("apiKey").id,
+		apiKeyId,
 		project: body.project,
 		gitBranch: body.git_branch,
 		model: body.model,
@@ -107,12 +118,25 @@ ingestApi.post("/spans", async (c) => {
 		return c.json({ error: "spans array is required" }, 400);
 	}
 
+	const apiKeyId = c.get("apiKey").id;
+	const access = new Map<string, TraceAccess>();
+	let rejected = 0;
 	const created: string[] = [];
 	for (const s of body.spans) {
 		if (!s.trace_id || !s.span_id || !s.name || !s.kind || !s.started_at) {
 			log.warn("Skipping span with missing required fields: {name}", {
 				name: s.name ?? "(no name)",
 			});
+			continue;
+		}
+
+		let traceOk = access.get(s.trace_id);
+		if (!traceOk) {
+			traceOk = await traceAccess(provider, s.trace_id, apiKeyId);
+			access.set(s.trace_id, traceOk);
+		}
+		if (traceOk !== "allowed") {
+			rejected++;
 			continue;
 		}
 
@@ -145,7 +169,10 @@ ingestApi.post("/spans", async (c) => {
 		created.push(span.id);
 	}
 
-	return c.json({ created: created.length }, 201);
+	return c.json(
+		rejected > 0 ? { created: created.length, rejected } : { created: created.length },
+		201,
+	);
 });
 
 ingestApi.post("/spans/:spanId/end", async (c) => {
@@ -153,6 +180,14 @@ ingestApi.post("/spans/:spanId/end", async (c) => {
 	if (!provider) return c.json({ error: "Telemetry not configured" }, 503);
 
 	const spanId = c.req.param("spanId");
+	const apiKeyId = c.get("apiKey").id;
+	const traceIds = await provider.getSpanTraceIds(spanId);
+	if (traceIds.length === 0) return c.json({ error: "Span not found" }, 404);
+	for (const traceId of traceIds) {
+		if ((await traceAccess(provider, traceId, apiKeyId)) !== "allowed") {
+			return c.json({ error: "Span belongs to another user" }, 403);
+		}
+	}
 	const body = await c.req.json<{
 		ended_at?: string;
 		duration_ms?: number;

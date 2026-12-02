@@ -175,6 +175,10 @@ export class OtlpTelemetryProvider implements TelemetryProvider {
 		return this.sqlite.recomputeTraceTotals(traceId);
 	}
 
+	getSpanTraceIds(spanId: string): Promise<string[]> {
+		return this.sqlite.getSpanTraceIds(spanId);
+	}
+
 	// --- Query (delegate to SQLite) ---
 
 	getTrace(traceId: string): Promise<TraceRow | null> {

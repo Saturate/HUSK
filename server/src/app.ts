@@ -14,7 +14,7 @@ import { getGraphProviderOrNull } from "./graph.js";
 import { ingest } from "./ingest.js";
 import { mountMcp } from "./mcp.js";
 import { isGitHubOAuthEnabled, oauth } from "./oauth.js";
-import { otlpReceiver } from "./otlp-receiver.js";
+import { MAX_OTLP_BODY_BYTES, otlpReceiver } from "./otlp-receiver.js";
 import { rateLimiter } from "./rate-limit.js";
 import { sessions } from "./sessions.js";
 import { setup, setupGuard } from "./setup.js";
@@ -43,17 +43,16 @@ app.use(
 		},
 	}),
 );
-// Telemetry ingest carries transcript batches and OTLP exports, which are
-// routinely larger than other API bodies; the handlers enforce the same cap.
-const INGEST_BODY_LIMIT = 16 * 1024 * 1024;
-const largeBodyPaths = ["/telemetry/ingest/events", "/v1/"];
+// Transcript batches and OTLP exports are larger than other API bodies; the
+// handlers enforce the same caps.
 const defaultBodyLimit = bodyLimit({ maxSize: 1024 * 1024 });
-const ingestBodyLimit = bodyLimit({ maxSize: INGEST_BODY_LIMIT });
-app.use("*", (c, next) =>
-	largeBodyPaths.some((p) => c.req.path.startsWith(p))
-		? ingestBodyLimit(c, next)
-		: defaultBodyLimit(c, next),
-);
+const eventsBodyLimit = bodyLimit({ maxSize: 16 * 1024 * 1024 });
+const otlpBodyLimit = bodyLimit({ maxSize: MAX_OTLP_BODY_BYTES });
+app.use("*", (c, next) => {
+	if (c.req.path.startsWith("/telemetry/ingest/events")) return eventsBodyLimit(c, next);
+	if (c.req.path.startsWith("/v1/")) return otlpBodyLimit(c, next);
+	return defaultBodyLimit(c, next);
+});
 app.use("*", setupGuard());
 
 app.get("/health", async (c) => {
@@ -130,7 +129,7 @@ mountMcp(app);
 
 // Serve built UI static assets
 // The web app is built into apps/web/dist; Docker images and installs can
-// point elsewhere with HUSK_UI_DIR. serveStatic wants a path relative to cwd.
+// point elsewhere with HUSK_UI_DIR.
 const uiDir = process.env.HUSK_UI_DIR ?? resolve(import.meta.dir, "../../apps/web/dist");
 const uiRoot = relative(process.cwd(), uiDir) || ".";
 app.use("/assets/*", serveStatic({ root: uiRoot }));

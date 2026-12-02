@@ -3,7 +3,7 @@ import type { Context } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "./env.js";
 import { parseEvents } from "./parsers/index.js";
-import { type RawEvent, archiveEvents } from "./raw-archive.js";
+import { type RawEvent, commitArchive, selectFresh } from "./raw-archive.js";
 import { getTelemetryProviderOrNull } from "./telemetry.js";
 
 const log = getLogger(["husk", "ingest-events"]);
@@ -63,16 +63,20 @@ export async function handleEventsIngest(c: Context<AppEnv>) {
 
 	const { host, events } = parsed.data;
 	const raw: RawEvent[] = events.map((e) => ({ ...e, host }));
-	const accepted = archiveEvents(apiKey.user_id, raw);
+	const fresh = selectFresh(apiKey.user_id, raw);
 
+	// Parse before archiving: archiving moves the cursor, and a resend after a
+	// failed parse would otherwise be dropped as a duplicate. Parsing is
+	// idempotent, so a concurrent resend parsing the same lines is harmless.
 	let spans = 0;
 	let traces = 0;
 	const provider = getTelemetryProviderOrNull();
-	if (provider && accepted.length > 0) {
-		const result = await parseEvents(accepted, { provider, apiKeyId: apiKey.id });
+	if (provider && fresh.length > 0) {
+		const result = await parseEvents(fresh, { provider, apiKeyId: apiKey.id });
 		spans = result.spans;
 		traces = result.traces;
 	}
+	const accepted = commitArchive(apiKey.user_id, fresh);
 
 	if (accepted.length > 0) {
 		log.info("Events: {accepted} new of {received} from {host} -> {spans} spans", {

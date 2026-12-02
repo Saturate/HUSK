@@ -63,8 +63,11 @@ export function storeMetricsRequest(req: OtlpMetricsRequest, apiKeyId: string): 
 						const attrs = flattenAttributes(point.attributes);
 						const attrsJson = JSON.stringify(attrs);
 						const sessionId = attrs["session.id"];
+						// A point without a timestamp gets "now" as its time, but must not
+						// get a fresh dedupe key on every replay.
+						const keyTime = point.timeUnixNano ?? "none";
 						const dedupeKey = new Bun.CryptoHasher("sha256")
-							.update(`${apiKeyId}|${metric.name}|${point.kind}|${start}|${time}|${attrsJson}`)
+							.update(`${apiKeyId}|${metric.name}|${point.kind}|${start}|${keyTime}|${attrsJson}`)
 							.digest("hex");
 						const result = insert.run(
 							crypto.randomUUID(),

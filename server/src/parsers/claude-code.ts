@@ -133,7 +133,7 @@ export const parseClaudeCode: EventParser = async (events, { provider, apiKeyId 
 		}
 		if (!allowed.get(traceId)) continue;
 
-		await provider.ensureTrace({
+		const trace = await provider.ensureTrace({
 			traceId,
 			apiKeyId,
 			project: event.project?.git_remote ?? null,
@@ -141,6 +141,11 @@ export const parseClaudeCode: EventParser = async (events, { provider, apiKeyId 
 			agentType: "claude-code",
 			startedAt: ts,
 		});
+		// Re-check: another user may have created the trace between the two calls.
+		if (!canWriteTrace(trace, apiKeyId)) {
+			allowed.set(traceId, false);
+			continue;
+		}
 		touched.add(traceId);
 
 		const subagentSpanId =

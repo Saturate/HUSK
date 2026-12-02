@@ -197,6 +197,60 @@ describe("merge-safe telemetry writes", () => {
 		expect(span?.status).toBe("error");
 	});
 
+	test("recomputeTraceTotals ignores pre-merge duplicates of the same request or tool call", async () => {
+		await telemetry.ensureTrace({ traceId, apiKeyId });
+		// Rows written before deterministic IDs: random span_id, request_id/tool_use_id in attributes.
+		await telemetry.createSpan({
+			traceId,
+			spanId: "legacy0000000001",
+			kind: "turn",
+			name: "turn/1",
+			startedAt: "2026-12-01T10:00:00.000Z",
+			inputTokens: 100,
+			outputTokens: 40,
+			costUsd: 1,
+			attributes: { request_id: "req_1" },
+		});
+		await telemetry.createSpan({
+			traceId,
+			spanId: "legacy0000000002",
+			kind: "tool",
+			name: "tool/Bash",
+			startedAt: "2026-12-01T10:00:01.000Z",
+			attributes: { tool_use_id: "toolu_1" },
+		});
+		// A legacy row for a request the merged sources never saw still counts.
+		await telemetry.createSpan({
+			traceId,
+			spanId: "legacy0000000003",
+			kind: "turn",
+			name: "turn/2",
+			startedAt: "2026-12-01T09:00:00.000Z",
+			inputTokens: 7,
+			outputTokens: 3,
+			costUsd: 0.5,
+			attributes: { request_id: "req_old" },
+		});
+		await telemetry.upsertSpan({ ...transcriptTurn, attributes: { request_id: "req_1" } });
+		await telemetry.upsertSpan({ ...otelTurn, attributes: { request_id: "req_1" } });
+		await telemetry.upsertSpan({
+			traceId,
+			spanId: toolId,
+			kind: "tool",
+			name: "tool/Bash",
+			startedAt: "2026-12-01T10:00:02.000Z",
+			source: "transcript",
+			attributes: { tool_use_id: "toolu_1" },
+		});
+
+		await telemetry.recomputeTraceTotals(traceId);
+		const trace = await telemetry.getTrace(traceId);
+		expect(trace?.total_turns).toBe(2);
+		expect(trace?.total_input_tokens).toBe(127);
+		expect(trace?.total_cost_usd).toBeCloseTo(0.75);
+		expect(trace?.total_tool_calls).toBe(1);
+	});
+
 	test("recomputeTraceTotals derives totals from spans and is idempotent", async () => {
 		await telemetry.ensureTrace({ traceId, apiKeyId });
 		await telemetry.upsertSpan(transcriptTurn);

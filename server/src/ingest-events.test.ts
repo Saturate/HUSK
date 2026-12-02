@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { app } from "./app.js";
@@ -175,6 +175,49 @@ describe("POST /telemetry/ingest/events", () => {
 			body: JSON.stringify({ summary: "x".repeat(2_000_000) }),
 		});
 		expect(res.status).toBe(413);
+	});
+
+	test("a parse failure leaves the batch to be parsed again on resend", async () => {
+		const real = new SqliteTelemetryProvider();
+		let failNext = true;
+		const flaky = Object.assign(Object.create(real), {
+			upsertSpan: async (...args: Parameters<SqliteTelemetryProvider["upsertSpan"]>) => {
+				if (failNext) {
+					failNext = false;
+					throw new Error("database is locked");
+				}
+				return real.upsertSpan(...args);
+			},
+		});
+		setTelemetryProvider(flaky);
+		const line = JSON.stringify({
+			type: "user",
+			sessionId: "s-retry",
+			timestamp: "2026-12-01T10:00:00.000Z",
+			promptId: "p1",
+			message: { role: "user", content: "hello" },
+		});
+		const body = {
+			host: "laptop",
+			events: [{ source: "claude-code", file: "projects/x/s-retry.jsonl", offset: 0, line }],
+		};
+		expect((await post(keyA, body)).status).toBe(500);
+		const retry = await post(keyA, body);
+		expect(retry.status).toBe(200);
+		expect(await retry.json()).toMatchObject({ accepted: 1, spans: 1 });
+	});
+
+	test("a torn archive tail is cut off before the next append", async () => {
+		await post(keyA, batch([0, 120]));
+		const stream = getDb()
+			.query<{ archive_path: string }, []>("SELECT archive_path FROM raw_streams")
+			.get();
+		const path = join(rawDir, stream?.archive_path ?? "");
+		// Simulate a crash mid-write: half a frame left at the end of the file.
+		appendFileSync(path, new Uint8Array([0x20, 0x00, 0x00, 0x00, 0x28, 0xb5]));
+		await post(keyA, batch([300]));
+		const archived = await readArchive(stream?.archive_path ?? "");
+		expect(archived.map((a) => a.offset)).toEqual([0, 120, 300]);
 	});
 
 	test("requires an API key", async () => {

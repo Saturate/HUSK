@@ -1,5 +1,5 @@
 import { getDb } from "./db.js";
-import type { TraceRow } from "./telemetry.js";
+import type { TelemetryProvider, TraceRow } from "./telemetry.js";
 
 function ownerOf(apiKeyId: string): string | null {
 	const row = getDb()
@@ -19,4 +19,17 @@ export function canWriteTrace(trace: Pick<TraceRow, "api_key_id">, apiKeyId: str
 	if (trace.api_key_id === apiKeyId) return true;
 	const owner = ownerOf(trace.api_key_id);
 	return owner !== null && owner === ownerOf(apiKeyId);
+}
+
+export type TraceAccess = "missing" | "allowed" | "forbidden";
+
+/** Whether `apiKeyId` may write to `traceId`. Every ingest route goes through this. */
+export async function traceAccess(
+	provider: TelemetryProvider,
+	traceId: string,
+	apiKeyId: string,
+): Promise<TraceAccess> {
+	const trace = await provider.getTrace(traceId);
+	if (!trace) return "missing";
+	return canWriteTrace(trace, apiKeyId) ? "allowed" : "forbidden";
 }

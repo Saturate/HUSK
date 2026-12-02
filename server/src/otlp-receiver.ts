@@ -1,7 +1,8 @@
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { gunzipSync } from "node:zlib";
 import { getLogger } from "@logtape/logtape";
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import { bearerKeyMiddleware } from "./auth.js";
 import { calculateCost } from "./cost.js";
 import { getDb } from "./db.js";
@@ -17,6 +18,7 @@ import {
 } from "./otlp-protobuf.js";
 import type { SpanKind } from "./telemetry.js";
 import { getTelemetryProviderOrNull } from "./telemetry.js";
+import { canWriteTrace } from "./trace-ownership.js";
 
 const log = getLogger(["husk", "otlp"]);
 
@@ -178,6 +180,7 @@ otlpReceiver.post("/v1/traces", async (c) => {
 		key: apiKeyId,
 	});
 	const seenTraces = new Set<string>();
+	const forbiddenTraces = new Set<string>();
 	let spanCount = 0;
 
 	for (const rs of body.resourceSpans) {
@@ -194,7 +197,9 @@ otlpReceiver.post("/v1/traces", async (c) => {
 				if (!seenTraces.has(traceId)) {
 					seenTraces.add(traceId);
 					const existing = await provider.getTrace(traceId);
-					if (!existing) {
+					if (existing && !canWriteTrace(existing, apiKeyId)) {
+						forbiddenTraces.add(traceId);
+					} else if (!existing) {
 						try {
 							await provider.startTrace({
 								traceId,
@@ -213,6 +218,8 @@ otlpReceiver.post("/v1/traces", async (c) => {
 						}
 					}
 				}
+
+				if (forbiddenTraces.has(traceId)) continue;
 
 				const kind = deriveSpanKind(span.name, attrs);
 				const startedAt = nanoToIso(span.startTimeUnixNano) ?? new Date().toISOString();
@@ -306,10 +313,46 @@ otlpReceiver.post("/v1/traces", async (c) => {
 
 // Exporters retry whole batches, so oversized bodies are refused up front
 // rather than half-processed.
-const MAX_OTLP_BODY_BYTES = 16 * 1024 * 1024;
+/**
+ * OTel exporters send batches of a few hundred records; 4 MB leaves room
+ * and bounds what a JSON body of tiny objects can cost to parse. Applies to
+ * the inflated size of gzip bodies too.
+ */
+export const MAX_OTLP_BODY_BYTES = 4 * 1024 * 1024;
 
-function isProtobuf(contentType: string | undefined): boolean {
-	return (contentType ?? "").toLowerCase().includes("protobuf");
+type OtlpBody = { ok: true; protobuf: boolean; bytes: Uint8Array } | { ok: false; res: Response };
+
+/**
+ * Read an OTLP/HTTP body: only the two OTLP content types (anything else,
+ * e.g. text/plain from a web page's simple request, is refused), and gzip or
+ * no encoding as the OTLP spec requires servers to support.
+ */
+async function readOtlpBody(c: Context<AppEnv>): Promise<OtlpBody> {
+	const contentType = (c.req.header("Content-Type") ?? "").toLowerCase();
+	const protobuf = contentType.startsWith("application/x-protobuf");
+	if (!protobuf && !contentType.startsWith("application/json")) {
+		return { ok: false, res: c.json({ error: "Unsupported Content-Type" }, 415) };
+	}
+
+	const raw = new Uint8Array(await c.req.arrayBuffer());
+	const encoding = (c.req.header("Content-Encoding") ?? "identity").toLowerCase();
+	let bytes = raw;
+	if (encoding === "gzip") {
+		try {
+			bytes = new Uint8Array(gunzipSync(raw, { maxOutputLength: MAX_OTLP_BODY_BYTES }));
+		} catch (err) {
+			const tooLarge = err instanceof RangeError || String(err).includes("maxOutputLength");
+			return tooLarge
+				? { ok: false, res: c.json({ error: "Payload too large" }, 413) }
+				: { ok: false, res: c.json({ error: "Invalid gzip body" }, 400) };
+		}
+	} else if (encoding !== "identity") {
+		return { ok: false, res: c.json({ error: "Unsupported Content-Encoding" }, 415) };
+	}
+	if (bytes.byteLength > MAX_OTLP_BODY_BYTES) {
+		return { ok: false, res: c.json({ error: "Payload too large" }, 413) };
+	}
+	return { ok: true, protobuf, bytes };
 }
 
 /** Caller's key; with HUSK_OTLP_AUTH=false fall back to the first active key. */
@@ -323,41 +366,43 @@ function resolveApiKeyId(keyId: string | undefined): string {
 
 // Claude Code (and Codex) send their events as OTLP logs.
 otlpReceiver.post("/v1/logs", async (c) => {
-	const provider = getTelemetryProviderOrNull();
-	if (!provider) return c.json({}, 503);
-
-	const buf = new Uint8Array(await c.req.arrayBuffer());
-	if (buf.byteLength > MAX_OTLP_BODY_BYTES) return c.json({ error: "Payload too large" }, 413);
+	const body = await readOtlpBody(c);
+	if (!body.ok) return body.res;
 
 	let request: OtlpLogsRequest | null;
 	try {
-		request = isProtobuf(c.req.header("Content-Type"))
-			? decodeLogsRequest(buf)
-			: parseJsonLogsRequest(JSON.parse(new TextDecoder().decode(buf)));
+		request = body.protobuf
+			? decodeLogsRequest(body.bytes)
+			: parseJsonLogsRequest(JSON.parse(new TextDecoder().decode(body.bytes)));
 	} catch {
 		request = null;
 	}
 	if (!request) return c.json({ error: "Invalid OTLP logs payload" }, 400);
 
+	// Telemetry disabled: accept and drop, so exporters and the relay don't retry forever.
+	const provider = getTelemetryProviderOrNull();
+	if (!provider) return c.json({});
+
 	const result = await processLogsRequest(request, provider, resolveApiKeyId(c.get("apiKey")?.id));
-	if (result.spans > 0) {
-		log.info("OTLP logs: {spans} spans across {traces} traces", {
+	if (result.spans > 0 || result.failed > 0) {
+		log.info("OTLP logs: {spans} spans across {traces} traces, {failed} records skipped", {
 			spans: result.spans,
 			traces: result.traces,
+			failed: result.failed,
 		});
 	}
 	return c.json({});
 });
 
 otlpReceiver.post("/v1/metrics", async (c) => {
-	const buf = new Uint8Array(await c.req.arrayBuffer());
-	if (buf.byteLength > MAX_OTLP_BODY_BYTES) return c.json({ error: "Payload too large" }, 413);
+	const body = await readOtlpBody(c);
+	if (!body.ok) return body.res;
 
 	let request: OtlpMetricsRequest | null;
 	try {
-		request = isProtobuf(c.req.header("Content-Type"))
-			? decodeMetricsRequest(buf)
-			: parseJsonMetricsRequest(JSON.parse(new TextDecoder().decode(buf)));
+		request = body.protobuf
+			? decodeMetricsRequest(body.bytes)
+			: parseJsonMetricsRequest(JSON.parse(new TextDecoder().decode(body.bytes)));
 	} catch {
 		request = null;
 	}

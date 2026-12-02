@@ -132,6 +132,17 @@ async function postLogs(key: string, body: Uint8Array | string, contentType: str
 	});
 }
 
+function varint(n: number): number[] {
+	const out: number[] = [];
+	let v = n;
+	while (v > 0x7f) {
+		out.push((v & 0x7f) | 0x80);
+		v >>>= 7;
+	}
+	out.push(v);
+	return out;
+}
+
 let userA: string;
 let keyA: { id: string; raw: string };
 
@@ -233,6 +244,118 @@ describe("POST /v1/logs", () => {
 			"application/x-protobuf",
 		);
 		expect(res.status).toBe(400);
+	});
+
+	test("refuses content types other than JSON or protobuf", async () => {
+		// text/plain is what a web page can send without a CORS preflight.
+		const res = await postLogs(keyA.raw, jsonBody(), "text/plain;charset=UTF-8");
+		expect(res.status).toBe(415);
+		expect(await telemetry.getTrace(traceId)).toBeNull();
+	});
+
+	test("accepts gzip-compressed bodies", async () => {
+		const res = await testApp.request("/v1/logs", {
+			method: "POST",
+			headers: {
+				Authorization: `Bearer ${keyA.raw}`,
+				"Content-Type": "application/x-protobuf",
+				"Content-Encoding": "gzip",
+			},
+			body: Bun.gzipSync(protobufBody().slice()).slice(),
+		});
+		expect(res.status).toBe(200);
+		expect((await telemetry.getTrace(traceId))?.total_turns).toBe(1);
+	});
+
+	test("refuses a gzip body that inflates past the cap", async () => {
+		const bomb = Bun.gzipSync(new Uint8Array(64 * 1024 * 1024));
+		const res = await testApp.request("/v1/logs", {
+			method: "POST",
+			headers: {
+				Authorization: `Bearer ${keyA.raw}`,
+				"Content-Type": "application/x-protobuf",
+				"Content-Encoding": "gzip",
+			},
+			body: bomb.slice(),
+		});
+		expect(res.status).toBe(413);
+	});
+
+	test("refuses protobuf with more elements than the cap", async () => {
+		// Each `12 00` is an empty ScopeLogs; nest them inside one ResourceLogs.
+		const inner = new Uint8Array(400_000).map((_, i) => (i % 2 === 0 ? 0x12 : 0x00));
+		const header = [0x0a, ...varint(inner.length)];
+		const body = new Uint8Array([...header, ...inner]);
+		const res = await postLogs(keyA.raw, body, "application/x-protobuf");
+		expect(res.status).toBe(400);
+	});
+
+	test("one bad record does not fail the batch", async () => {
+		const bytes = ProtobufLogsSerializer.serializeRequest([
+			record("claude_code.api_request", T0, {
+				"session.id": SESSION,
+				request_id: "req_bad",
+				duration_ms: 1e20,
+			}),
+			...events,
+		]);
+		if (!bytes) throw new Error("serializer returned nothing");
+		const res = await postLogs(keyA.raw, bytes, "application/x-protobuf");
+		expect(res.status).toBe(200);
+		expect((await telemetry.getTrace(traceId))?.total_cost_usd).toBe(0.25);
+	});
+
+	test("a rejected tool decision is an ended, failed tool call", async () => {
+		const bytes = ProtobufLogsSerializer.serializeRequest([
+			record("claude_code.tool_decision", T0, {
+				"session.id": SESSION,
+				tool_use_id: "toolu_r",
+				tool_name: "Bash",
+				decision: "reject",
+				source: "user_reject",
+			}),
+		]);
+		if (!bytes) throw new Error("serializer returned nothing");
+		await postLogs(keyA.raw, bytes, "application/x-protobuf");
+		const [span] = await telemetry.getSpansForTrace(traceId);
+		expect(span?.status).toBe("error");
+		expect(span?.ended_at).not.toBeNull();
+	});
+
+	test("hook execution events are not stored", async () => {
+		const bytes = ProtobufLogsSerializer.serializeRequest([
+			record("claude_code.hook_execution_start", T0, {
+				"session.id": SESSION,
+				"event.sequence": 9,
+			}),
+		]);
+		if (!bytes) throw new Error("serializer returned nothing");
+		await postLogs(keyA.raw, bytes, "application/x-protobuf");
+		expect(await telemetry.getSpansForTrace(traceId)).toHaveLength(0);
+	});
+
+	test("the same event.sequence from two processes stays two spans", async () => {
+		const bytes = ProtobufLogsSerializer.serializeRequest([
+			record("claude_code.api_error", T0, {
+				"session.id": SESSION,
+				"event.sequence": 0,
+				error: "overloaded",
+			}),
+			record("claude_code.api_error", T0 + 86_400, {
+				"session.id": SESSION,
+				"event.sequence": 0,
+				error: "rate_limited",
+			}),
+		]);
+		if (!bytes) throw new Error("serializer returned nothing");
+		await postLogs(keyA.raw, bytes, "application/x-protobuf");
+		expect(await telemetry.getSpansForTrace(traceId)).toHaveLength(2);
+	});
+
+	test("answers 200 when telemetry is disabled, like before", async () => {
+		setTelemetryProvider(null);
+		const res = await postLogs(keyA.raw, protobufBody(), "application/x-protobuf");
+		expect(res.status).toBe(200);
 	});
 
 	test("requires a key", async () => {

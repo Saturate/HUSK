@@ -320,19 +320,32 @@ export class PostgresTelemetryProvider implements TelemetryProvider {
 		});
 	}
 
+	async getSpanTraceIds(spanId: string): Promise<string[]> {
+		const rows = await this.sql<{ trace_id: string }[]>`
+			SELECT DISTINCT trace_id FROM spans WHERE span_id = ${spanId}
+		`;
+		return rows.map((r: { trace_id: string }) => r.trace_id);
+	}
+
 	async recomputeTraceTotals(traceId: string): Promise<void> {
+		// See SqliteTelemetryProvider.recomputeTraceTotals for the dedupe rule.
 		await this.sql`
-			UPDATE traces t SET
-				total_turns = s.turns,
-				total_input_tokens = s.input_tokens,
-				total_output_tokens = s.output_tokens,
-				total_cache_read_tokens = s.cache_read_tokens,
-				total_cache_create_tokens = s.cache_create_tokens,
-				total_cost_usd = s.cost_usd,
-				total_tool_calls = s.tool_calls,
-				total_tool_failures = s.tool_failures,
-				model = COALESCE(s.last_model, t.model)
-			FROM (
+			WITH ranked AS (
+				SELECT kind, status, model, started_at, input_tokens, output_tokens,
+					cache_read_tokens, cache_create_tokens, cost_usd,
+					ROW_NUMBER() OVER (
+						PARTITION BY kind, COALESCE(
+							CASE kind
+								WHEN 'turn' THEN attributes->>'request_id'
+								WHEN 'tool' THEN attributes->>'tool_use_id'
+							END,
+							span_id)
+						ORDER BY (attributes ? 'sources') DESC, started_at
+					) AS rn
+				FROM spans WHERE trace_id = ${traceId} AND kind IN ('turn', 'tool')
+			),
+			s AS (SELECT * FROM ranked WHERE rn = 1),
+			agg AS (
 				SELECT
 					COUNT(*) FILTER (WHERE kind = 'turn') AS turns,
 					COALESCE(SUM(input_tokens) FILTER (WHERE kind = 'turn'), 0) AS input_tokens,
@@ -342,10 +355,21 @@ export class PostgresTelemetryProvider implements TelemetryProvider {
 					COALESCE(SUM(cost_usd) FILTER (WHERE kind = 'turn'), 0) AS cost_usd,
 					COUNT(*) FILTER (WHERE kind = 'tool') AS tool_calls,
 					COUNT(*) FILTER (WHERE kind = 'tool' AND status = 'error') AS tool_failures,
-					(SELECT model FROM spans WHERE trace_id = ${traceId} AND kind = 'turn' AND model IS NOT NULL
+					(SELECT model FROM s WHERE kind = 'turn' AND model IS NOT NULL
 						ORDER BY started_at DESC LIMIT 1) AS last_model
-				FROM spans WHERE trace_id = ${traceId}
-			) s
+				FROM s
+			)
+			UPDATE traces t SET
+				total_turns = agg.turns,
+				total_input_tokens = agg.input_tokens,
+				total_output_tokens = agg.output_tokens,
+				total_cache_read_tokens = agg.cache_read_tokens,
+				total_cache_create_tokens = agg.cache_create_tokens,
+				total_cost_usd = agg.cost_usd,
+				total_tool_calls = agg.tool_calls,
+				total_tool_failures = agg.tool_failures,
+				model = COALESCE(agg.last_model, t.model)
+			FROM agg
 			WHERE t.trace_id = ${traceId}
 		`;
 	}

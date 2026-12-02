@@ -19,8 +19,16 @@ function nanoToIso(nano: string | undefined): string | null {
 	}
 }
 
+/** Shift an ISO time; returns the input unchanged when the result is not a valid date. */
 function shiftIso(iso: string, deltaMs: number): string {
-	return new Date(new Date(iso).getTime() + deltaMs).toISOString();
+	const shifted = new Date(Date.parse(iso) + deltaMs);
+	return Number.isNaN(shifted.getTime()) ? iso : shifted.toISOString();
+}
+
+function validIso(value: string | null): string | null {
+	if (!value) return null;
+	const ms = Date.parse(value);
+	return Number.isNaN(ms) ? null : new Date(ms).toISOString();
 }
 
 function str(v: unknown): string | null {
@@ -55,11 +63,13 @@ function extractToolInput(params: unknown): string | null {
 
 /**
  * Key for events that carry no shared ID with the session log. Hashing the
- * record itself keeps replays of the same batch idempotent.
+ * record itself keeps replays of the same batch idempotent. `event.sequence`
+ * restarts with every Claude Code process while `session.id` survives
+ * --resume, so the sequence alone would merge different events.
  */
 function recordKey(eventType: string, timestamp: string, attrs: Record<string, unknown>): string {
 	const seq = attrs["event.sequence"];
-	if (typeof seq === "number" || typeof seq === "string") return `${eventType}:${seq}`;
+	if (typeof seq === "number" || typeof seq === "string") return `${eventType}:${seq}:${timestamp}`;
 	return new Bun.CryptoHasher("sha256")
 		.update(`${eventType}|${timestamp}|${JSON.stringify(attrs)}`)
 		.digest("hex")
@@ -115,14 +125,18 @@ function mapEvent(
 			const toolUseId = str(attrs.tool_use_id);
 			if (!toolUseId) break;
 			const toolName = str(attrs.tool_name) ?? "unknown";
+			const rejected = attrs.decision === "reject";
 			return {
 				kind: "tool",
 				key: toolUseId,
 				span: {
 					name: `tool/${toolName}`,
 					startedAt: timestamp,
+					// A rejected call never runs; it ends at the decision and counts as failed.
+					endedAt: rejected ? timestamp : null,
 					toolName,
 					inputSummary: extractToolInput(attrs.tool_parameters),
+					status: rejected ? "error" : "ok",
 					attributes: {
 						tool_use_id: toolUseId,
 						decision: attrs.decision,
@@ -151,9 +165,10 @@ function mapEvent(
 					status: failed ? "error" : "ok",
 					attributes: {
 						tool_use_id: toolUseId,
-						decision: attrs.decision,
-						decision_source: attrs.source,
+						decision: attrs.decision_type,
+						decision_source: attrs.decision_source,
 						error: attrs.error,
+						error_type: attrs.error_type,
 					},
 				},
 			};
@@ -169,11 +184,16 @@ function mapEvent(
 					startedAt: timestamp,
 					endedAt: timestamp,
 					// Present only with OTEL_LOG_USER_PROMPTS=1; otherwise just the length.
-					inputSummary: str(attrs.prompt),
+					inputSummary: attrs.prompt === "<REDACTED>" ? null : str(attrs.prompt),
 					attributes: { prompt_id: promptId, prompt_length: attrs.prompt_length },
 				},
 			};
 		}
+
+		// Internal plumbing, several per tool call; kept out of traces as before.
+		case "claude_code.hook_execution_start":
+		case "claude_code.hook_execution_complete":
+			return null;
 
 		default:
 			break;
@@ -199,6 +219,7 @@ export interface LogIngestResult {
 	spans: number;
 	traces: number;
 	rejected: number;
+	failed: number;
 }
 
 /**
@@ -215,56 +236,72 @@ export async function processLogsRequest(
 	const rejectedTraces = new Set<string>();
 	let spanCount = 0;
 	let rejected = 0;
+	let failed = 0;
 
 	for (const rl of req.resourceLogs) {
 		const resourceAttrs = flattenAttributes(rl.resource?.attributes);
 
 		for (const sl of rl.scopeLogs) {
 			for (const record of sl.logRecords) {
-				const attrs = flattenAttributes(record.attributes);
-				const eventType =
-					str(anyValueToJs(record.body)) ?? str(record.eventName) ?? str(attrs["event.name"]);
-				const sessionId = str(attrs["session.id"]);
-				if (!eventType || !sessionId) continue;
+				try {
+					const attrs = flattenAttributes(record.attributes);
+					const eventType =
+						str(anyValueToJs(record.body)) ?? str(record.eventName) ?? str(attrs["event.name"]);
+					const sessionId = str(attrs["session.id"]);
+					if (!eventType || !sessionId) continue;
 
-				const timestamp =
-					nanoToIso(record.timeUnixNano) ??
-					str(attrs["event.timestamp"]) ??
-					nanoToIso(record.observedTimeUnixNano) ??
-					new Date().toISOString();
+					const timestamp =
+						nanoToIso(record.timeUnixNano) ??
+						validIso(str(attrs["event.timestamp"])) ??
+						nanoToIso(record.observedTimeUnixNano) ??
+						new Date().toISOString();
 
-				const mapped = mapEvent(eventType, timestamp, attrs);
-				if (!mapped) continue;
+					const mapped = mapEvent(eventType, timestamp, attrs);
+					if (!mapped) continue;
 
-				const traceId = traceIdForSession(sessionId);
-				if (rejectedTraces.has(traceId)) {
-					rejected++;
-					continue;
+					const traceId = traceIdForSession(sessionId);
+					if (rejectedTraces.has(traceId)) {
+						rejected++;
+						continue;
+					}
+
+					const existing = await provider.getTrace(traceId);
+					if (existing && !canWriteTrace(existing, apiKeyId)) {
+						rejectedTraces.add(traceId);
+						rejected++;
+						continue;
+					}
+					const trace = await provider.ensureTrace({
+						traceId,
+						apiKeyId,
+						model: mapped.kind === "turn" ? (mapped.span.model ?? null) : null,
+						agentType: str(resourceAttrs["service.name"]),
+						startedAt: mapped.span.startedAt,
+					});
+					// Re-check: another user may have created the trace between the two calls.
+					if (!canWriteTrace(trace, apiKeyId)) {
+						rejectedTraces.add(traceId);
+						rejected++;
+						continue;
+					}
+
+					await provider.upsertSpan({
+						...mapped.span,
+						traceId,
+						spanId: deterministicSpanId(traceId, mapped.kind, mapped.key),
+						kind: mapped.kind,
+						source: "otel",
+					});
+					spanCount++;
+					touched.add(traceId);
+				} catch (err) {
+					// One bad record must not fail the batch: the exporter would resend
+					// all of it and hit the same record again.
+					failed++;
+					log.warn("OTLP logs: skipped a record: {error}", {
+						error: err instanceof Error ? err.message : String(err),
+					});
 				}
-
-				const existing = await provider.getTrace(traceId);
-				if (existing && !canWriteTrace(existing, apiKeyId)) {
-					rejectedTraces.add(traceId);
-					rejected++;
-					continue;
-				}
-				await provider.ensureTrace({
-					traceId,
-					apiKeyId,
-					model: mapped.kind === "turn" ? (mapped.span.model ?? null) : null,
-					agentType: str(resourceAttrs["service.name"]),
-					startedAt: mapped.span.startedAt,
-				});
-
-				await provider.upsertSpan({
-					...mapped.span,
-					traceId,
-					spanId: deterministicSpanId(traceId, mapped.kind, mapped.key),
-					kind: mapped.kind,
-					source: "otel",
-				});
-				spanCount++;
-				touched.add(traceId);
 			}
 		}
 	}
@@ -279,5 +316,5 @@ export async function processLogsRequest(
 		});
 	}
 
-	return { spans: spanCount, traces: touched.size, rejected };
+	return { spans: spanCount, traces: touched.size, rejected, failed };
 }

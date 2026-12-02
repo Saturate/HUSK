@@ -208,6 +208,8 @@ export interface TelemetryProvider {
 	upsertSpan(params: UpsertSpanParams): Promise<SpanRow>;
 	/** Derive trace totals from its spans instead of incrementing them. */
 	recomputeTraceTotals(traceId: string): Promise<void>;
+	/** Traces containing a span with this span_id (span IDs are only unique per trace). */
+	getSpanTraceIds(spanId: string): Promise<string[]>;
 
 	// Query
 	getTrace(traceId: string): Promise<TraceRow | null>;
