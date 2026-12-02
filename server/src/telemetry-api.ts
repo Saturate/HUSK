@@ -2,6 +2,7 @@ import { getLogger } from "@logtape/logtape";
 import { Hono } from "hono";
 import { bearerKeyMiddleware, jwtMiddleware } from "./auth.js";
 import type { AppEnv } from "./env.js";
+import { handleEventsIngest } from "./ingest-events.js";
 import { getCachedFindings, scanLogFiles, scanRecentTraces, scanTrace } from "./secret-scanner.js";
 import { getTelemetryProviderOrNull } from "./telemetry.js";
 import { compressTraceIfReady } from "./trace-compression-listener.js";
@@ -313,6 +314,9 @@ queryApi.get("/secrets/scan/:traceId", async (c) => {
 	const findings = await scanTrace(traceId);
 	return c.json({ trace_id: traceId, findings });
 });
+
+// Raw session-log events from husk-collector
+ingestApi.post("/events", handleEventsIngest);
 
 // Mount both sub-routers
 telemetryApi.route("/ingest", ingestApi);

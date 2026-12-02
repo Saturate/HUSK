@@ -331,6 +331,26 @@ export function initDb(path?: string): Database {
 		db.run("ALTER TABLE spans ADD COLUMN linked_trace_id TEXT");
 	}
 
+	// One row per streamed source file (or SQLite table) per collector host.
+	// last_offset is the dedupe cursor: collectors send each stream in order,
+	// so anything at or below it is a resend.
+	db.run(`
+		CREATE TABLE IF NOT EXISTS raw_streams (
+			id TEXT PRIMARY KEY,
+			user_id TEXT NOT NULL,
+			source TEXT NOT NULL,
+			host TEXT NOT NULL,
+			file TEXT NOT NULL,
+			archive_path TEXT NOT NULL,
+			last_offset INTEGER NOT NULL,
+			lines INTEGER NOT NULL DEFAULT 0,
+			archived_bytes INTEGER NOT NULL DEFAULT 0,
+			first_seen_at TEXT NOT NULL DEFAULT (datetime('now')),
+			updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+			UNIQUE(user_id, source, host, file)
+		)
+	`);
+
 	// Raw OTel metric data points (lines changed, commits, active time, ...).
 	// dedupe_key makes replayed export batches a no-op.
 	db.run(`
