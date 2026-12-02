@@ -1,6 +1,6 @@
 import { useAuth } from "@/auth-context";
 import { randomBackronym } from "@/husk";
-import { cn } from "@/lib/utils";
+import { cn } from "@husk/ui/lib/utils";
 import {
 	Activity,
 	Blocks,

@@ -1,8 +1,8 @@
-import { ApiError, api } from "@/api";
 import { AuthLayout } from "@/components/layout";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { ApiError, api } from "@husk/ui/api";
+import { Button } from "@husk/ui/components/ui/button";
+import { Input } from "@husk/ui/components/ui/input";
+import { Label } from "@husk/ui/components/ui/label";
 import { type FormEvent, useState } from "react";
 import { Link, useNavigate } from "react-router";
 

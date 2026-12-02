@@ -1,6 +1,12 @@
 import { AppSidebar, SidebarProvider, useSidebar } from "@/components/sidebar";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { cn } from "@/lib/utils";
+import {
+	Card,
+	CardContent,
+	CardDescription,
+	CardHeader,
+	CardTitle,
+} from "@husk/ui/components/ui/card";
+import { cn } from "@husk/ui/lib/utils";
 import { Menu } from "lucide-react";
 import type { ReactNode } from "react";
 

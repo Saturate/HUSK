@@ -1,5 +1,5 @@
-import { api } from "@/api";
-import type { UserRole } from "@/api";
+import { api } from "@husk/ui/api";
+import type { UserRole } from "@husk/ui/api";
 import {
 	type ReactNode,
 	createContext,

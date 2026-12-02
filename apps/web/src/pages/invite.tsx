@@ -1,9 +1,9 @@
-import { ApiError, api } from "@/api";
 import { useAuth } from "@/auth-context";
 import { AuthLayout } from "@/components/layout";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { ApiError, api } from "@husk/ui/api";
+import { Button } from "@husk/ui/components/ui/button";
+import { Input } from "@husk/ui/components/ui/input";
+import { Label } from "@husk/ui/components/ui/label";
 import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { useNavigate, useParams } from "react-router";

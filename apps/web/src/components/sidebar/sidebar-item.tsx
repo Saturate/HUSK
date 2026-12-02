@@ -1,4 +1,4 @@
-import { cn } from "@/lib/utils";
+import { cn } from "@husk/ui/lib/utils";
 import type { LucideIcon } from "lucide-react";
 import { Link, useLocation } from "react-router";
 

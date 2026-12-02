@@ -1,4 +1,6 @@
 @import "tailwindcss";
+/* Shared pages live in packages/ui; Tailwind only scans this app by default. */
+@source "../../../packages/ui/src";
 @plugin "@tailwindcss/typography";
 
 @custom-variant dark (&:is(.dark *));

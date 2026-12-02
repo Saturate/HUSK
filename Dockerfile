@@ -8,6 +8,7 @@ WORKDIR /app
 COPY package.json bun.lock ./
 COPY server/package.json server/package.json
 COPY apps/web/package.json apps/web/package.json
+COPY packages/ui/package.json packages/ui/package.json
 COPY cli/package.json cli/package.json
 COPY agent/package.json agent/package.json
 COPY packages/telemetry-core/package.json packages/telemetry-core/package.json
@@ -19,6 +20,7 @@ RUN bun install --frozen-lockfile
 # Copy source and build the web UI
 COPY biome.json ./
 COPY server/ server/
+COPY packages/ui/ packages/ui/
 COPY apps/web/ apps/web/
 
 RUN cd apps/web && bun run build
@@ -31,6 +33,7 @@ WORKDIR /app
 COPY package.json bun.lock ./
 COPY server/package.json server/package.json
 COPY apps/web/package.json apps/web/package.json
+COPY packages/ui/package.json packages/ui/package.json
 COPY cli/package.json cli/package.json
 COPY agent/package.json agent/package.json
 COPY packages/telemetry-core/package.json packages/telemetry-core/package.json

@@ -1,8 +1,7 @@
-import type { ApiKey, CreateKeyResponse } from "@/api";
-import { api } from "@/api";
-import { AppLayout } from "@/components/layout";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import type { ApiKey, CreateKeyResponse } from "@husk/ui/api";
+import { api } from "@husk/ui/api";
+import { Badge } from "@husk/ui/components/ui/badge";
+import { Button } from "@husk/ui/components/ui/button";
 import {
 	Dialog,
 	DialogClose,
@@ -12,9 +11,9 @@ import {
 	DialogHeader,
 	DialogTitle,
 	DialogTrigger,
-} from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+} from "@husk/ui/components/ui/dialog";
+import { Input } from "@husk/ui/components/ui/input";
+import { Label } from "@husk/ui/components/ui/label";
 import {
 	Table,
 	TableBody,
@@ -22,8 +21,8 @@ import {
 	TableHead,
 	TableHeader,
 	TableRow,
-} from "@/components/ui/table";
-import { relativeTime } from "@/lib/utils";
+} from "@husk/ui/components/ui/table";
+import { relativeTime } from "@husk/ui/lib/utils";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Copy, KeyRound, Plus, Trash2 } from "lucide-react";
 import { type FormEvent, useState } from "react";
@@ -84,7 +83,7 @@ export function KeysPage() {
 	const keys = keysQuery.data ?? [];
 
 	return (
-		<AppLayout>
+		<>
 			<div className="mb-6 flex items-center justify-between">
 				<h2 className="text-2xl font-semibold">API Keys</h2>
 
@@ -230,6 +229,6 @@ export function KeysPage() {
 					</TableBody>
 				</Table>
 			)}
-		</AppLayout>
+		</>
 	);
 }

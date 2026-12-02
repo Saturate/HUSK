@@ -1,10 +1,15 @@
-import { type KnowledgeTreeProject, type KnowledgeTreeWorkspace, type Memory, api } from "@/api";
 import { AppSidebar, SidebarProvider, useSidebar } from "@/components/sidebar";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { cn } from "@/lib/utils";
-import { relativeTime } from "@/lib/utils";
+import {
+	type KnowledgeTreeProject,
+	type KnowledgeTreeWorkspace,
+	type Memory,
+	api,
+} from "@husk/ui/api";
+import { Badge } from "@husk/ui/components/ui/badge";
+import { Button } from "@husk/ui/components/ui/button";
+import { Input } from "@husk/ui/components/ui/input";
+import { cn } from "@husk/ui/lib/utils";
+import { relativeTime } from "@husk/ui/lib/utils";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
 	BookOpen,

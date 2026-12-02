@@ -1,9 +1,8 @@
-import { type ApiKey, api } from "@/api";
-import { AppLayout } from "@/components/layout";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { cn } from "@/lib/utils";
-import { useTheme } from "@/theme-context";
+import { type ApiKey, api } from "@husk/ui/api";
+import { Button } from "@husk/ui/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@husk/ui/components/ui/card";
+import { cn } from "@husk/ui/lib/utils";
+import { useTheme } from "@husk/ui/theme-context";
 import { useQuery } from "@tanstack/react-query";
 import { Check, ClipboardCopy } from "lucide-react";
 import { useState } from "react";
@@ -12,7 +11,7 @@ export function SettingsPage() {
 	const { theme: current, setTheme, themes } = useTheme();
 
 	return (
-		<AppLayout>
+		<>
 			<h2 className="mb-6 text-2xl font-semibold">Settings</h2>
 
 			<HooksConfigSection />
@@ -109,7 +108,7 @@ export function SettingsPage() {
 					})}
 				</div>
 			</section>
-		</AppLayout>
+		</>
 	);
 }
 

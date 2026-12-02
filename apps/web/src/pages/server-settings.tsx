@@ -1,27 +1,26 @@
-import { api } from "@/api";
-import { AppLayout } from "@/components/layout";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { api } from "@husk/ui/api";
+import { Button } from "@husk/ui/components/ui/button";
+import { Card, CardContent } from "@husk/ui/components/ui/card";
+import { Input } from "@husk/ui/components/ui/input";
+import { Label } from "@husk/ui/components/ui/label";
 import {
 	Select,
 	SelectContent,
 	SelectItem,
 	SelectTrigger,
 	SelectValue,
-} from "@/components/ui/select";
+} from "@husk/ui/components/ui/select";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
 export function ServerSettingsPage() {
 	return (
-		<AppLayout>
+		<>
 			<h2 className="mb-6 text-2xl font-semibold">Server Settings</h2>
 			<CompressionSettings />
 			<RetentionSettings />
 			<PrivacySettings />
-		</AppLayout>
+		</>
 	);
 }
 

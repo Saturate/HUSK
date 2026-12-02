@@ -1,27 +1,28 @@
-import { AuthError, SetupRequiredError } from "@/api";
 import { AuthProvider } from "@/auth-context";
+import { AppLayout } from "@/components/layout";
 import { ProtectedRoute } from "@/components/protected-route";
-import { DashboardPage } from "@/pages/dashboard";
-import { GraphPage } from "@/pages/graph";
 import { InvitePage } from "@/pages/invite";
 import { KeysPage } from "@/pages/keys";
 import { KnowledgePage } from "@/pages/knowledge";
 import { LoginPage } from "@/pages/login";
-import { MemoriesPage } from "@/pages/memories";
-import { ModelsPage } from "@/pages/models";
-import { ProjectsPage } from "@/pages/projects";
-import { SecretsPage } from "@/pages/secrets";
 import { ServerSettingsPage } from "@/pages/server-settings";
 import { SettingsPage } from "@/pages/settings";
 import { SetupPage } from "@/pages/setup";
-import { TimelinePage } from "@/pages/timeline";
-import { TraceDetailPage } from "@/pages/trace-detail";
-import { TracingPage } from "@/pages/tracing";
 import { UsersPage } from "@/pages/users";
-import { WorkspacesPage } from "@/pages/workspaces";
-import { ThemeProvider } from "@/theme-context";
+import { AuthError, SetupRequiredError } from "@husk/ui/api";
+import { DashboardPage } from "@husk/ui/pages/dashboard";
+import { GraphPage } from "@husk/ui/pages/graph";
+import { MemoriesPage } from "@husk/ui/pages/memories";
+import { ModelsPage } from "@husk/ui/pages/models";
+import { ProjectsPage } from "@husk/ui/pages/projects";
+import { SecretsPage } from "@husk/ui/pages/secrets";
+import { TimelinePage } from "@husk/ui/pages/timeline";
+import { TraceDetailPage } from "@husk/ui/pages/trace-detail";
+import { TracingPage } from "@husk/ui/pages/tracing";
+import { WorkspacesPage } from "@husk/ui/pages/workspaces";
+import { ThemeProvider } from "@husk/ui/theme-context";
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Navigate, Route, Routes } from "react-router";
+import { BrowserRouter, Navigate, Outlet, Route, Routes } from "react-router";
 
 function handleGlobalError(error: Error) {
 	if (error instanceof AuthError) {
@@ -54,21 +55,30 @@ export function App() {
 							<Route path="/login" element={<LoginPage />} />
 							<Route path="/invite/:token" element={<InvitePage />} />
 							<Route element={<ProtectedRoute />}>
-								<Route path="/dashboard" element={<DashboardPage />} />
-								<Route path="/tracing" element={<TracingPage />} />
-								<Route path="/tracing/:traceId" element={<TraceDetailPage />} />
-								<Route path="/projects" element={<ProjectsPage />} />
-								<Route path="/models" element={<ModelsPage />} />
-								<Route path="/secrets" element={<SecretsPage />} />
-								<Route path="/keys" element={<KeysPage />} />
+								{/* Knowledge renders its own full-screen layout */}
 								<Route path="/knowledge" element={<KnowledgePage />} />
-								<Route path="/memories" element={<MemoriesPage />} />
-								<Route path="/graph" element={<GraphPage />} />
-								<Route path="/timeline" element={<TimelinePage />} />
-								<Route path="/workspaces" element={<WorkspacesPage />} />
-								<Route path="/users" element={<UsersPage />} />
-								<Route path="/settings" element={<SettingsPage />} />
-								<Route path="/admin-settings" element={<ServerSettingsPage />} />
+								<Route
+									element={
+										<AppLayout>
+											<Outlet />
+										</AppLayout>
+									}
+								>
+									<Route path="/dashboard" element={<DashboardPage />} />
+									<Route path="/tracing" element={<TracingPage />} />
+									<Route path="/tracing/:traceId" element={<TraceDetailPage />} />
+									<Route path="/projects" element={<ProjectsPage />} />
+									<Route path="/models" element={<ModelsPage />} />
+									<Route path="/secrets" element={<SecretsPage />} />
+									<Route path="/keys" element={<KeysPage />} />
+									<Route path="/memories" element={<MemoriesPage />} />
+									<Route path="/graph" element={<GraphPage />} />
+									<Route path="/timeline" element={<TimelinePage />} />
+									<Route path="/workspaces" element={<WorkspacesPage />} />
+									<Route path="/users" element={<UsersPage />} />
+									<Route path="/settings" element={<SettingsPage />} />
+									<Route path="/admin-settings" element={<ServerSettingsPage />} />
+								</Route>
 							</Route>
 							<Route path="*" element={<Navigate to="/dashboard" replace />} />
 						</Routes>
