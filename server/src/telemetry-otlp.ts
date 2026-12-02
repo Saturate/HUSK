@@ -157,8 +157,8 @@ export class OtlpTelemetryProvider implements TelemetryProvider {
 		return span;
 	}
 
-	async updateSpan(spanId: string, updates: SpanUpdates): Promise<void> {
-		await this.sqlite.updateSpan(spanId, updates);
+	async updateSpan(traceId: string, spanId: string, updates: SpanUpdates): Promise<void> {
+		await this.sqlite.updateSpan(traceId, spanId, updates);
 	}
 
 	ensureTrace(params: StartTraceParams): Promise<TraceRow> {

@@ -196,7 +196,7 @@ export class PostgresTelemetryProvider implements TelemetryProvider {
 		return this.normalizeSpan(rows[0] as Record<string, unknown>);
 	}
 
-	async updateSpan(spanId: string, updates: SpanUpdates): Promise<void> {
+	async updateSpan(traceId: string, spanId: string, updates: SpanUpdates): Promise<void> {
 		const sets: string[] = [];
 		const values: Record<string, unknown> = {};
 
@@ -250,8 +250,8 @@ export class PostgresTelemetryProvider implements TelemetryProvider {
 		// postgres.js tagged template doesn't support dynamic SET clauses easily,
 		// so we use unsafe for the SET part but parameterize the WHERE
 		await this.sql.unsafe(
-			`UPDATE spans SET ${sets.map((s) => s.replace(/\$\{(\w+)\}/g, (_, k) => `$${Object.keys(values).indexOf(k) + 1}`)).join(", ")} WHERE span_id = $${Object.keys(values).length + 1}`,
-			[...Object.values(values), spanId],
+			`UPDATE spans SET ${sets.map((s) => s.replace(/\$\{(\w+)\}/g, (_, k) => `$${Object.keys(values).indexOf(k) + 1}`)).join(", ")} WHERE trace_id = $${Object.keys(values).length + 1} AND span_id = $${Object.keys(values).length + 2}`,
+			[...Object.values(values), traceId, spanId],
 		);
 	}
 

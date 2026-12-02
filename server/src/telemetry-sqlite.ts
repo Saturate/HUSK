@@ -150,7 +150,7 @@ export class SqliteTelemetryProvider implements TelemetryProvider {
 		return row;
 	}
 
-	async updateSpan(spanId: string, updates: SpanUpdates): Promise<void> {
+	async updateSpan(traceId: string, spanId: string, updates: SpanUpdates): Promise<void> {
 		const db = getDb();
 		const sets: string[] = [];
 		const values: (string | number | null)[] = [];
@@ -202,8 +202,10 @@ export class SqliteTelemetryProvider implements TelemetryProvider {
 
 		if (sets.length === 0) return;
 
-		values.push(spanId);
-		db.query(`UPDATE spans SET ${sets.join(", ")} WHERE span_id = ?`).run(...values);
+		values.push(traceId, spanId);
+		db.query(`UPDATE spans SET ${sets.join(", ")} WHERE trace_id = ? AND span_id = ?`).run(
+			...values,
+		);
 	}
 
 	// --- Merge-safe ingest ---

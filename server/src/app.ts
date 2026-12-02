@@ -8,6 +8,7 @@ import { HTTPException } from "hono/http-exception";
 import { NONCE, secureHeaders } from "hono/secure-headers";
 import { admin } from "./admin.js";
 import { auth, invites, keys, users } from "./auth.js";
+import { isTransientDbError } from "./db-errors.js";
 import { getDb } from "./db.js";
 import { graphApi } from "./graph-api.js";
 import { getGraphProviderOrNull } from "./graph.js";
@@ -149,6 +150,13 @@ app.get("*", async (c) => {
 
 app.onError((err, c) => {
 	if (err instanceof HTTPException) return err.getResponse();
+	// Lock contention or a dropped database connection: tell clients to retry
+	// (OTLP exporters and the relay only retry 429/502/503/504).
+	if (isTransientDbError(err)) {
+		log.warn("Transient storage error, asking client to retry: {error}", { error: err.message });
+		c.header("Retry-After", "5");
+		return c.json({ error: "Storage temporarily unavailable." }, 503);
+	}
 	if (err instanceof SyntaxError && err.message.includes("JSON")) {
 		return c.json({ error: "Invalid JSON in request body." }, 400);
 	}

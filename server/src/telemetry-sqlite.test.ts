@@ -155,7 +155,7 @@ describe("SqliteTelemetryProvider", () => {
 				startedAt: "2026-01-01T00:00:00Z",
 			});
 
-			await telemetry.updateSpan("upd", { status: "error", durationMs: 500, exitCode: 1 });
+			await telemetry.updateSpan("sp-t4", "upd", { status: "error", durationMs: 500, exitCode: 1 });
 
 			const spans = await telemetry.getSpansForTrace("sp-t4");
 			expect(spans[0]?.status).toBe("error");
@@ -213,7 +213,7 @@ describe("SqliteTelemetryProvider", () => {
 				toolName: "Bash",
 				durationMs: 300,
 			});
-			await telemetry.updateSpan("tool4", { status: "error" });
+			await telemetry.updateSpan("agg1", "tool4", { status: "error" });
 		}
 
 		test("costByProject groups correctly", async () => {

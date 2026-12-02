@@ -5,6 +5,7 @@ import { getLogger } from "@logtape/logtape";
 import { type Context, Hono } from "hono";
 import { bearerKeyMiddleware } from "./auth.js";
 import { calculateCost } from "./cost.js";
+import { isTransientDbError } from "./db-errors.js";
 import { getDb } from "./db.js";
 import type { AppEnv } from "./env.js";
 import { storeMetricsRequest } from "./otel-metrics.js";
@@ -177,7 +178,12 @@ otlpReceiver.post("/v1/traces", async (c) => {
 
 		for (const ss of rs.scopeSpans) {
 			for (const span of ss.spans) {
-				const traceId = span.traceId;
+				const traceId = span.traceId.toLowerCase();
+				// An empty or malformed trace id would become one shared trace that
+				// every later ID-less span gets refused from.
+				if (!/^[0-9a-f]{32}$/.test(traceId) || !/^[0-9a-f]{16}$/.test(span.spanId.toLowerCase())) {
+					continue;
+				}
 				const attrs = parseOtlpAttributes(span.attributes);
 				const domain = extractDomainFields(attrs);
 
@@ -199,6 +205,7 @@ otlpReceiver.post("/v1/traces", async (c) => {
 								startedAt: nanoToIso(span.startTimeUnixNano) ?? new Date().toISOString(),
 							});
 						} catch (err) {
+							if (isTransientDbError(err)) throw err;
 							log.error("Trace creation failed for {id}: {error}", {
 								id: traceId,
 								error: err instanceof Error ? err.message : String(err),
@@ -283,9 +290,10 @@ otlpReceiver.post("/v1/traces", async (c) => {
 						attributes: Object.keys(remainingAttrs).length > 0 ? remainingAttrs : null,
 						linkedTraceId: domain.linkedTraceId,
 					});
-					if (status === "error") await provider.updateSpan(span.spanId, { status });
+					if (status === "error") await provider.updateSpan(traceId, span.spanId, { status });
 					spanCount++;
 				} catch (err) {
+					if (isTransientDbError(err)) throw err;
 					log.warn("Failed to create span {id}: {error}", {
 						id: span.spanId,
 						error: err instanceof Error ? err.message : String(err),

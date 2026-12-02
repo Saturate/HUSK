@@ -198,7 +198,8 @@ export interface TelemetryProvider {
 	startTrace(params: StartTraceParams): Promise<TraceRow>;
 	endTrace(traceId: string, totals: TraceTotals): Promise<void>;
 	createSpan(params: CreateSpanParams): Promise<SpanRow>;
-	updateSpan(spanId: string, updates: SpanUpdates): Promise<void>;
+	/** Update one span. span_id is only unique within a trace, so both are required. */
+	updateSpan(traceId: string, spanId: string, updates: SpanUpdates): Promise<void>;
 
 	// Merge-safe ingest: several sources (OTel, session logs) describe the same
 	// session, so writes must be idempotent and order-independent.

@@ -201,7 +201,7 @@ describe("POST /telemetry/ingest/events", () => {
 			host: "laptop",
 			events: [{ source: "claude-code", file: "projects/x/s-retry.jsonl", offset: 0, line }],
 		};
-		expect((await post(keyA, body)).status).toBe(500);
+		expect((await post(keyA, body)).status).toBe(503);
 		const retry = await post(keyA, body);
 		expect(retry.status).toBe(200);
 		expect(await retry.json()).toMatchObject({ accepted: 1, spans: 1 });

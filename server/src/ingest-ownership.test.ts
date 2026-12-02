@@ -110,10 +110,84 @@ describe("legacy ingest routes enforce trace ownership", () => {
 			cost_usd: 777,
 			status: "error",
 		});
-		expect(res.status).toBe(403);
+		expect(res.status).toBe(404);
 		const [span] = await telemetry.getSpansForTrace(traceId);
 		expect(span?.cost_usd).toBe(0.5);
 		expect(span?.status).toBe("ok");
+	});
+
+	test("/v1/traces error status from another user's same span_id stays in their trace", async () => {
+		await testApp.request("/v1/traces", {
+			method: "POST",
+			headers: { Authorization: `Bearer ${attacker.raw}`, "Content-Type": "application/json" },
+			body: JSON.stringify({
+				resourceSpans: [
+					{
+						scopeSpans: [
+							{
+								spans: [
+									{
+										traceId: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+										spanId: "aaaa000000000001",
+										name: "tool/Bash",
+										kind: 1,
+										startTimeUnixNano: "1796212800000000000",
+										status: { code: 2 },
+										attributes: [],
+									},
+								],
+							},
+						],
+					},
+				],
+			}),
+		});
+		const [victimSpan] = await telemetry.getSpansForTrace(traceId);
+		expect(victimSpan?.status).toBe("ok");
+	});
+
+	test("/telemetry/ingest/spans error status from another user's same span_id stays in their trace", async () => {
+		const own = traceIdForSession("attacker-session");
+		await post(attacker.raw, "/telemetry/ingest/traces", { trace_id: own });
+		await post(attacker.raw, "/telemetry/ingest/spans", {
+			spans: [
+				{
+					trace_id: own,
+					span_id: "aaaa000000000001",
+					name: "turn",
+					kind: "turn",
+					started_at: "2026-12-01T10:00:00Z",
+					status: "error",
+				},
+			],
+		});
+		const [victimSpan] = await telemetry.getSpansForTrace(traceId);
+		expect(victimSpan?.status).toBe("ok");
+	});
+
+	test("/spans/:id/end only touches the caller's own copy of a shared span_id", async () => {
+		const own = traceIdForSession("attacker-session-2");
+		await post(attacker.raw, "/telemetry/ingest/traces", { trace_id: own });
+		await post(attacker.raw, "/telemetry/ingest/spans", {
+			spans: [
+				{
+					trace_id: own,
+					span_id: "aaaa000000000001",
+					name: "turn",
+					kind: "turn",
+					started_at: "2026-12-01T10:00:00Z",
+				},
+			],
+		});
+		// The victim can still end their own span although the attacker reused its id.
+		const res = await post(victim.raw, "/telemetry/ingest/spans/aaaa000000000001/end", {
+			cost_usd: 2,
+		});
+		expect(res.status).toBe(200);
+		const [victimSpan] = await telemetry.getSpansForTrace(traceId);
+		expect(victimSpan?.cost_usd).toBe(2);
+		const [attackerSpan] = await telemetry.getSpansForTrace(own);
+		expect(attackerSpan?.cost_usd).toBeNull();
 	});
 
 	test("a second key of the same user can still write", async () => {

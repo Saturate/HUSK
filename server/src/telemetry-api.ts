@@ -163,7 +163,7 @@ ingestApi.post("/spans", async (c) => {
 		});
 
 		if (s.status === "error") {
-			await provider.updateSpan(s.span_id, { status: "error" });
+			await provider.updateSpan(s.trace_id, s.span_id, { status: "error" });
 		}
 
 		created.push(span.id);
@@ -181,13 +181,12 @@ ingestApi.post("/spans/:spanId/end", async (c) => {
 
 	const spanId = c.req.param("spanId");
 	const apiKeyId = c.get("apiKey").id;
-	const traceIds = await provider.getSpanTraceIds(spanId);
-	if (traceIds.length === 0) return c.json({ error: "Span not found" }, 404);
-	for (const traceId of traceIds) {
-		if ((await traceAccess(provider, traceId, apiKeyId)) !== "allowed") {
-			return c.json({ error: "Span belongs to another user" }, 403);
-		}
+	// span_id is only unique per trace; touch only the caller's own copies.
+	const ownTraceIds: string[] = [];
+	for (const traceId of await provider.getSpanTraceIds(spanId)) {
+		if ((await traceAccess(provider, traceId, apiKeyId)) === "allowed") ownTraceIds.push(traceId);
 	}
+	if (ownTraceIds.length === 0) return c.json({ error: "Span not found" }, 404);
 	const body = await c.req.json<{
 		ended_at?: string;
 		duration_ms?: number;
@@ -202,7 +201,7 @@ ingestApi.post("/spans/:spanId/end", async (c) => {
 		attributes?: Record<string, unknown>;
 	}>();
 
-	await provider.updateSpan(spanId, {
+	const updates = {
 		endedAt: body.ended_at ?? new Date().toISOString(),
 		durationMs: body.duration_ms,
 		status: body.status,
@@ -214,7 +213,8 @@ ingestApi.post("/spans/:spanId/end", async (c) => {
 		cacheCreateTokens: body.cache_create_tokens,
 		costUsd: body.cost_usd,
 		attributes: body.attributes,
-	});
+	};
+	for (const traceId of ownTraceIds) await provider.updateSpan(traceId, spanId, updates);
 
 	return c.json({ ok: true });
 });

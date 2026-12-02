@@ -115,6 +115,54 @@ describe("POST /v1/traces", () => {
 		expect(span?.duration_ms).toBe(1000);
 	});
 
+	test("skips spans with empty or malformed ids", async () => {
+		const body = JSON.stringify({
+			resourceSpans: [
+				{
+					scopeSpans: [
+						{
+							spans: [
+								{
+									traceId: "",
+									spanId: "",
+									name: "x",
+									kind: 1,
+									startTimeUnixNano: "1",
+									attributes: [],
+								},
+								{
+									traceId: "zz",
+									spanId: "b7ad6b7169203331",
+									name: "x",
+									kind: 1,
+									startTimeUnixNano: "1",
+									attributes: [],
+								},
+							],
+						},
+					],
+				},
+			],
+		});
+		const res = await post(body, { "Content-Type": "application/json" });
+		expect(res.status).toBe(200);
+		expect(await telemetry.getTrace("")).toBeNull();
+		expect(await telemetry.getTrace("zz")).toBeNull();
+	});
+
+	test("a transient storage error answers 503 so the sender retries", async () => {
+		const real = telemetry;
+		const locked = Object.assign(Object.create(real), {
+			startTrace: async () => {
+				throw Object.assign(new Error("database is locked"), { code: "SQLITE_BUSY" });
+			},
+		});
+		setTelemetryProvider(locked);
+		const res = await post(jsonBody, { "Content-Type": "application/json" });
+		expect(res.status).toBe(503);
+		expect(res.headers.get("Retry-After")).toBe("5");
+	});
+
 	test("answers 200 and drops data when telemetry is disabled", async () => {
 		setTelemetryProvider(null);
 		const res = await post(jsonBody, { "Content-Type": "application/json" });

@@ -13,6 +13,14 @@ export function isTransientDbError(err: unknown): boolean {
 		if (["40001", "40P01", "57P01", "57P02", "57P03", "53300"].includes(code)) return true;
 		if (/^SQLITE_(BUSY|LOCKED)/.test(code)) return true;
 		if (["ECONNRESET", "ECONNREFUSED", "ETIMEDOUT", "EPIPE"].includes(code)) return true;
+		// postgres.js reports a lost connection with its own codes, not SQLSTATE.
+		if (
+			["CONNECTION_CLOSED", "CONNECTION_ENDED", "CONNECTION_DESTROYED", "CONNECT_TIMEOUT"].includes(
+				code,
+			)
+		) {
+			return true;
+		}
 	}
 	const message = err instanceof Error ? err.message : String(err);
 	return /database is locked|database is busy|connection (terminated|refused|reset)|ECONNRESET|ECONNREFUSED/i.test(

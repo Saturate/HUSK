@@ -8,6 +8,16 @@ describe("isTransientDbError", () => {
 		expect(isTransientDbError(Object.assign(new Error("x"), { code: "08006" }))).toBe(true);
 		expect(isTransientDbError(Object.assign(new Error("x"), { code: "40P01" }))).toBe(true);
 		expect(isTransientDbError(Object.assign(new Error("x"), { code: "ECONNRESET" }))).toBe(true);
+		// postgres.js 3.x: write CONNECTION_CLOSED host:port
+		for (const code of [
+			"CONNECTION_CLOSED",
+			"CONNECTION_ENDED",
+			"CONNECTION_DESTROYED",
+			"CONNECT_TIMEOUT",
+		]) {
+			const err = Object.assign(new Error(`write ${code} localhost:5432`), { code });
+			expect(isTransientDbError(err)).toBe(true);
+		}
 	});
 
 	test("does not retry errors caused by the record itself", () => {
