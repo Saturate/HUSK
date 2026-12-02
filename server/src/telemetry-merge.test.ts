@@ -140,6 +140,47 @@ describe("merge-safe telemetry writes", () => {
 		expect(JSON.parse(span?.attributes ?? "{}").decision).toBe("accept");
 	});
 
+	test("timestamps widen to the earliest start and latest end", async () => {
+		await telemetry.ensureTrace({ traceId, apiKeyId });
+		const base = {
+			traceId,
+			spanId: toolId,
+			kind: "tool" as const,
+			name: "tool/Bash",
+			source: "transcript" as const,
+		};
+		await telemetry.upsertSpan({ ...base, startedAt: "2026-12-01T10:00:02.000Z" });
+		await telemetry.upsertSpan({
+			...base,
+			startedAt: "2026-12-01T10:00:05.000Z",
+			endedAt: "2026-12-01T10:00:05.000Z",
+		});
+		await telemetry.upsertSpan({
+			...base,
+			source: "otel",
+			startedAt: "2026-12-01T10:00:03.000Z",
+			endedAt: "2026-12-01T10:00:04.000Z",
+		});
+		const [span] = await telemetry.getSpansForTrace(traceId);
+		expect(span?.started_at).toBe("2026-12-01T10:00:02.000Z");
+		expect(span?.ended_at).toBe("2026-12-01T10:00:05.000Z");
+	});
+
+	test("a placeholder name is replaced by a real one from any source", async () => {
+		await telemetry.ensureTrace({ traceId, apiKeyId });
+		const base = {
+			traceId,
+			spanId: toolId,
+			kind: "tool" as const,
+			startedAt: "2026-12-01T10:00:02.000Z",
+		};
+		await telemetry.upsertSpan({ ...base, name: "tool", source: "transcript" });
+		await telemetry.upsertSpan({ ...base, name: "tool/Bash", source: "otel" });
+		await telemetry.upsertSpan({ ...base, name: "tool", source: "transcript" });
+		const [span] = await telemetry.getSpansForTrace(traceId);
+		expect(span?.name).toBe("tool/Bash");
+	});
+
 	test("an error from any source sticks", async () => {
 		await telemetry.ensureTrace({ traceId, apiKeyId });
 		const tool = {

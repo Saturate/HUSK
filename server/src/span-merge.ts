@@ -25,8 +25,6 @@ const PREFERRED_SOURCE: Partial<Record<MergeField, SpanSource>> = {
 	cacheCreateTokens: "otel",
 	name: "transcript",
 	parentSpanId: "transcript",
-	startedAt: "transcript",
-	endedAt: "transcript",
 	inputSummary: "transcript",
 	outputSize: "transcript",
 	exitCode: "transcript",
@@ -70,6 +68,18 @@ function sourcesOf(attrs: Record<string, unknown>): string[] {
 	return Array.isArray(value) ? value.filter((s): s is string => typeof s === "string") : [];
 }
 
+function earliest(a: string | null, b: string | null): string | null {
+	if (!a) return b;
+	if (!b) return a;
+	return Date.parse(b) < Date.parse(a) ? b : a;
+}
+
+function latest(a: string | null, b: string | null): string | null {
+	if (!a) return b;
+	if (!b) return a;
+	return Date.parse(b) > Date.parse(a) ? b : a;
+}
+
 /** A source that lacks a field must not erase what another source recorded. */
 function definedOnly(attrs: Record<string, unknown> | null | undefined): Record<string, unknown> {
 	if (!attrs) return {};
@@ -100,12 +110,29 @@ export function mergeSpan(existing: SpanRow | null, incoming: UpsertSpanParams):
 	};
 
 	for (const field of MERGE_FIELDS) {
+		if (field === "startedAt" || field === "endedAt") continue;
+		// A name equal to the kind ("tool", "turn") is a placeholder from an
+		// observation that doesn't know the real name: it never replaces a real
+		// name, and any real name replaces it.
+		if (field === "name") {
+			const incomingIsPlaceholder = incoming.name === incoming.kind;
+			const currentIsPlaceholder = existing.name === existing.kind;
+			if (incomingIsPlaceholder) continue;
+			if (currentIsPlaceholder || PREFERRED_SOURCE.name === incoming.source)
+				merged.name = incoming.name;
+			continue;
+		}
 		const current = existing[ROW_FIELD[field]] ?? null;
 		const next = incoming[field] ?? null;
 		const preferIncoming = PREFERRED_SOURCE[field] === incoming.source;
 		const value = next !== null && (current === null || preferIncoming) ? next : current;
 		Object.assign(merged, { [field]: value });
 	}
+
+	// Several observations of one span (tool_use then tool_result, transcript
+	// then OTel) each see part of its lifetime: keep the widest window.
+	merged.startedAt = earliest(existing.started_at, incoming.startedAt) ?? incoming.startedAt;
+	merged.endedAt = latest(existing.ended_at, incoming.endedAt ?? null);
 
 	const currentAttrs = parseAttributes(existing.attributes);
 	const sources = [...new Set([...sourcesOf(currentAttrs), incoming.source])];

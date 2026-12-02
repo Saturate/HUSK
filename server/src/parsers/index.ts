@@ -1,5 +1,6 @@
 import type { RawEvent } from "../raw-archive.js";
 import type { TelemetryProvider } from "../telemetry.js";
+import { parseClaudeCode } from "./claude-code.js";
 
 export interface ParseContext {
 	provider: TelemetryProvider;
@@ -39,3 +40,5 @@ export async function parseEvents(events: RawEvent[], ctx: ParseContext): Promis
 	}
 	return total;
 }
+
+registerParser("claude-code", parseClaudeCode);

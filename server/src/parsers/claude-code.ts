@@ -1,0 +1,283 @@
+import { z } from "zod";
+import { calculateCost } from "../cost.js";
+import { deterministicSpanId, traceIdForSession } from "../span-ids.js";
+import type { UpsertSpanParams } from "../span-merge.js";
+import { canWriteTrace } from "../trace-ownership.js";
+import type { EventParser } from "./index.js";
+
+/**
+ * Claude Code transcript lines (~/.claude/projects/<dir>/<session>.jsonl and
+ * <session>/subagents/agent-*.jsonl). The format changes between releases, so
+ * every field is optional and unknown line types are ignored here (they are
+ * still in the raw archive).
+ */
+const usageSchema = z
+	.object({
+		input_tokens: z.number(),
+		output_tokens: z.number(),
+		cache_read_input_tokens: z.number(),
+		cache_creation_input_tokens: z.number(),
+	})
+	.partial();
+
+const blockSchema = z.looseObject({ type: z.string() });
+const toolUseBlock = z.looseObject({
+	type: z.literal("tool_use"),
+	id: z.string(),
+	name: z.string(),
+	input: z.unknown(),
+});
+const toolResultBlock = z.looseObject({
+	type: z.literal("tool_result"),
+	tool_use_id: z.string(),
+	is_error: z.boolean().optional(),
+	content: z.unknown(),
+});
+const textBlock = z.looseObject({ type: z.literal("text"), text: z.string() });
+
+const lineSchema = z.looseObject({
+	type: z.string(),
+	subtype: z.string().optional(),
+	sessionId: z.string().optional(),
+	uuid: z.string().optional(),
+	timestamp: z.string().optional(),
+	isSidechain: z.boolean().optional(),
+	isMeta: z.boolean().optional(),
+	agentId: z.string().optional(),
+	requestId: z.string().optional(),
+	promptId: z.string().optional(),
+	gitBranch: z.string().optional(),
+	message: z
+		.looseObject({
+			id: z.string().optional(),
+			model: z.string().optional(),
+			stop_reason: z.string().nullish(),
+			content: z.union([z.string(), z.array(blockSchema)]).optional(),
+			usage: usageSchema.optional(),
+		})
+		.optional(),
+});
+
+type Line = z.infer<typeof lineSchema>;
+
+const MAX_SUMMARY = 2000;
+
+function summarizeToolInput(input: unknown): string | null {
+	if (input === null || input === undefined) return null;
+	if (typeof input === "object" && !Array.isArray(input)) {
+		const obj: Record<string, unknown> = { ...input };
+		for (const key of [
+			"command",
+			"file_path",
+			"pattern",
+			"url",
+			"query",
+			"description",
+			"prompt",
+		]) {
+			const v = obj[key];
+			if (typeof v === "string" && v.length > 0) return v.slice(0, MAX_SUMMARY);
+		}
+	}
+	return JSON.stringify(input).slice(0, MAX_SUMMARY);
+}
+
+function promptText(message: Line["message"]): string | null {
+	const c = message?.content;
+	if (typeof c === "string") return c;
+	if (Array.isArray(c)) {
+		const texts = c.flatMap((b) => {
+			const t = textBlock.safeParse(b);
+			return t.success ? [t.data.text] : [];
+		});
+		return texts.length > 0 ? texts.join("\n") : null;
+	}
+	return null;
+}
+
+interface SubagentWindow {
+	traceId: string;
+	agentId: string;
+	start: string;
+	end: string;
+	prompt: string | null;
+}
+
+export const parseClaudeCode: EventParser = async (events, { provider, apiKeyId }) => {
+	const allowed = new Map<string, boolean>();
+	const touched = new Set<string>();
+	const subagents = new Map<string, SubagentWindow>();
+	let spans = 0;
+
+	const upsert = async (params: Omit<UpsertSpanParams, "source">) => {
+		await provider.upsertSpan({ ...params, source: "transcript" });
+		spans++;
+	};
+
+	for (const event of events) {
+		let line: Line;
+		try {
+			const parsed = lineSchema.safeParse(JSON.parse(event.line));
+			if (!parsed.success) continue;
+			line = parsed.data;
+		} catch {
+			continue;
+		}
+		if (!line.sessionId || !line.timestamp) continue;
+		const ts = line.timestamp;
+		const traceId = traceIdForSession(line.sessionId);
+
+		if (!allowed.has(traceId)) {
+			const existing = await provider.getTrace(traceId);
+			allowed.set(traceId, !existing || canWriteTrace(existing, apiKeyId));
+		}
+		if (!allowed.get(traceId)) continue;
+
+		await provider.ensureTrace({
+			traceId,
+			apiKeyId,
+			project: event.project?.git_remote ?? null,
+			gitBranch: line.gitBranch ?? event.project?.git_branch ?? null,
+			agentType: "claude-code",
+			startedAt: ts,
+		});
+		touched.add(traceId);
+
+		const subagentSpanId =
+			line.isSidechain && line.agentId
+				? deterministicSpanId(traceId, "subagent", line.agentId)
+				: null;
+		if (line.isSidechain && line.agentId) {
+			const key = `${traceId}|${line.agentId}`;
+			const window = subagents.get(key) ?? {
+				traceId,
+				agentId: line.agentId,
+				start: ts,
+				end: ts,
+				prompt: null,
+			};
+			if (Date.parse(ts) < Date.parse(window.start)) window.start = ts;
+			if (Date.parse(ts) > Date.parse(window.end)) window.end = ts;
+			if (!window.prompt && line.type === "user") window.prompt = promptText(line.message);
+			subagents.set(key, window);
+		}
+
+		const content = Array.isArray(line.message?.content) ? line.message.content : [];
+
+		if (line.type === "assistant" && line.requestId) {
+			const model = line.message?.model ?? null;
+			// Claude Code writes "<synthetic>" assistant messages (API errors,
+			// interruptions) that never reached the API.
+			if (model === "<synthetic>") continue;
+
+			const usage = line.message?.usage ?? {};
+			const turnSpanId = deterministicSpanId(traceId, "turn", line.requestId);
+			const tokens = {
+				inputTokens: usage.input_tokens ?? 0,
+				outputTokens: usage.output_tokens ?? 0,
+				cacheReadTokens: usage.cache_read_input_tokens ?? 0,
+				cacheCreateTokens: usage.cache_creation_input_tokens ?? 0,
+			};
+			await upsert({
+				traceId,
+				spanId: turnSpanId,
+				parentSpanId: subagentSpanId,
+				kind: "turn",
+				name: "turn",
+				startedAt: ts,
+				endedAt: ts,
+				model,
+				...tokens,
+				costUsd: model ? calculateCost({ model, ...tokens }) : null,
+				attributes: {
+					request_id: line.requestId,
+					message_id: line.message?.id,
+					stop_reason: line.message?.stop_reason,
+					agent_id: line.agentId,
+				},
+			});
+
+			for (const block of content) {
+				const tool = toolUseBlock.safeParse(block);
+				if (!tool.success) continue;
+				await upsert({
+					traceId,
+					spanId: deterministicSpanId(traceId, "tool", tool.data.id),
+					parentSpanId: turnSpanId,
+					kind: "tool",
+					name: `tool/${tool.data.name}`,
+					startedAt: ts,
+					toolName: tool.data.name,
+					inputSummary: summarizeToolInput(tool.data.input),
+					attributes: { tool_use_id: tool.data.id },
+				});
+			}
+			continue;
+		}
+
+		if (line.type === "user") {
+			let hadToolResult = false;
+			for (const block of content) {
+				const result = toolResultBlock.safeParse(block);
+				if (!result.success) continue;
+				hadToolResult = true;
+				const size = JSON.stringify(result.data.content ?? "").length;
+				await upsert({
+					traceId,
+					spanId: deterministicSpanId(traceId, "tool", result.data.tool_use_id),
+					kind: "tool",
+					name: "tool",
+					startedAt: ts,
+					endedAt: ts,
+					outputSize: size,
+					status: result.data.is_error ? "error" : "ok",
+					attributes: { tool_use_id: result.data.tool_use_id },
+				});
+			}
+
+			if (!hadToolResult && !line.isMeta && !line.isSidechain) {
+				const text = promptText(line.message);
+				if (text) {
+					await upsert({
+						traceId,
+						spanId: deterministicSpanId(traceId, "prompt", line.promptId ?? line.uuid ?? ts),
+						kind: "prompt",
+						name: "prompt",
+						startedAt: ts,
+						endedAt: ts,
+						inputSummary: text.slice(0, MAX_SUMMARY),
+						attributes: { prompt_id: line.promptId, prompt_length: text.length },
+					});
+				}
+			}
+			continue;
+		}
+
+		if (line.type === "system" && line.subtype === "compact_boundary") {
+			await upsert({
+				traceId,
+				spanId: deterministicSpanId(traceId, "compaction", line.uuid ?? ts),
+				kind: "compaction",
+				name: "compaction",
+				startedAt: ts,
+				endedAt: ts,
+			});
+		}
+	}
+
+	for (const w of subagents.values()) {
+		await upsert({
+			traceId: w.traceId,
+			spanId: deterministicSpanId(w.traceId, "subagent", w.agentId),
+			kind: "subagent",
+			name: `subagent/${w.agentId}`,
+			startedAt: w.start,
+			endedAt: w.end,
+			inputSummary: w.prompt?.slice(0, MAX_SUMMARY) ?? null,
+			attributes: { agent_id: w.agentId },
+		});
+	}
+
+	for (const traceId of touched) await provider.recomputeTraceTotals(traceId);
+	return { spans, traces: touched.size };
+};
