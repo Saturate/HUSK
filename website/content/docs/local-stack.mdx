@@ -1,0 +1,61 @@
+---
+title: Run the local stack
+description: Server, web UI and husk-collector on one machine, from a checkout of the repo.
+---
+
+This runs the whole thing on your own machine: the HUSK server with the web UI, and `husk-collector`, which ships your agent session logs to it and relays OTel exports. It's the "thick" setup without an installer.
+
+Everything goes into `~/.husk/local` (override with `HUSK_LOCAL_HOME`). An existing `~/.husk` install, its credentials and `~/.claude/settings.json` are not read or changed.
+
+## Prerequisites
+
+- [Bun](https://bun.sh/) and a Rust toolchain (`cargo`)
+- `bun install` in the repo root
+
+## Start
+
+```bash
+scripts/husk-local.sh up --since 2026-12-01
+```
+
+On the first run this:
+
+1. builds the web UI if needed and starts the server on `http://127.0.0.1:3210`
+2. creates an admin account with a generated password, saved to `~/.husk/local/admin.txt`
+3. creates an API key for the collector in `~/.husk/local/credentials.json` (mode 0600)
+4. builds `husk-collector` if needed and starts it, with the OTLP relay on `127.0.0.1:4318`
+
+`--since` limits the first backfill to session logs changed on or after that date. Without it the collector ships every Claude Code transcript on the machine, which can be several GB and takes a while.
+
+Open the dashboard and log in with the credentials from `admin.txt`.
+
+## Send OTel from Claude Code
+
+Transcripts are picked up on their own. For OTel (billed cost, API latency, permission decisions), start a Claude Code session with the relay as its endpoint:
+
+```bash
+eval "$(scripts/husk-local.sh claude-env)"
+claude
+```
+
+That only affects that shell. `OTEL_LOG_USER_PROMPTS=1` is included, so prompt text is exported; drop that line if you don't want it. Transcript and OTel data for the same session merge into one trace.
+
+## Check and stop
+
+```bash
+scripts/husk-local.sh status   # server, collector, per-source progress
+scripts/husk-local.sh down
+```
+
+`status` counts every transcript on disk, including the ones `--since` skips, so "pending" stays high after a limited backfill.
+
+## Settings
+
+| Variable | Default | |
+|---|---|---|
+| `HUSK_LOCAL_HOME` | `~/.husk/local` | database, archive, credentials, logs, collector state |
+| `HUSK_LOCAL_PORT` | `3210` | server and web UI |
+| `HUSK_LOCAL_RELAY_PORT` | `4318` | OTLP relay |
+| `HUSK_STORAGE` / `HUSK_EMBEDDINGS` | `sqlite-vec` / `transformers` | passed to the server |
+
+To start over, stop the stack and remove `~/.husk/local`.
