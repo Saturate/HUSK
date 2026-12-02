@@ -336,8 +336,8 @@ export class PostgresTelemetryProvider implements TelemetryProvider {
 					ROW_NUMBER() OVER (
 						PARTITION BY kind, COALESCE(
 							CASE kind
-								WHEN 'turn' THEN attributes->>'request_id'
-								WHEN 'tool' THEN attributes->>'tool_use_id'
+								WHEN 'turn' THEN NULLIF(attributes->>'request_id', '')
+								WHEN 'tool' THEN NULLIF(attributes->>'tool_use_id', '')
 							END,
 							span_id)
 						ORDER BY (attributes ? 'sources') DESC, started_at

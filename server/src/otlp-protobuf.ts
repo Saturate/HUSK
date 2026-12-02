@@ -439,6 +439,91 @@ export function decodeMetricsRequest(buf: Uint8Array): OtlpMetricsRequest {
 	return out;
 }
 
+// --- Traces ---
+
+export interface OtlpSpan {
+	traceId: string;
+	spanId: string;
+	parentSpanId?: string;
+	name: string;
+	kind: number;
+	startTimeUnixNano: string;
+	endTimeUnixNano?: string;
+	status?: { code?: number; message?: string };
+	attributes: OtlpKeyValue[];
+}
+
+export interface OtlpTracesRequest {
+	resourceSpans: Array<{
+		resource?: OtlpResource;
+		scopeSpans: Array<{ scope?: OtlpScope; spans: OtlpSpan[] }>;
+	}>;
+}
+
+function decodeSpan(buf: Uint8Array): OtlpSpan {
+	spend();
+	const span: OtlpSpan = {
+		traceId: "",
+		spanId: "",
+		name: "",
+		kind: 0,
+		startTimeUnixNano: "0",
+		attributes: [],
+	};
+	readMessage(buf, (field, wire, r) => {
+		if (field === 1 && wire === WIRE_LEN) span.traceId = toHex(r.bytes());
+		else if (field === 2 && wire === WIRE_LEN) span.spanId = toHex(r.bytes());
+		else if (field === 4 && wire === WIRE_LEN) {
+			const parent = r.bytes();
+			if (parent.length > 0) span.parentSpanId = toHex(parent);
+		} else if (field === 5 && wire === WIRE_LEN) span.name = r.string();
+		else if (field === 6 && wire === WIRE_VARINT) span.kind = Number(r.varint());
+		else if (field === 7 && wire === WIRE_FIXED64) span.startTimeUnixNano = r.fixed64().toString();
+		else if (field === 8 && wire === WIRE_FIXED64) span.endTimeUnixNano = r.fixed64().toString();
+		else if (field === 9 && wire === WIRE_LEN) span.attributes.push(decodeKeyValue(r.bytes()));
+		else if (field === 15 && wire === WIRE_LEN) {
+			const status: { code?: number; message?: string } = {};
+			readMessage(r.bytes(), (f, w, rr) => {
+				if (f === 2 && w === WIRE_LEN) status.message = rr.string();
+				else if (f === 3 && w === WIRE_VARINT) status.code = Number(rr.varint());
+				else return false;
+				return true;
+			});
+			span.status = status;
+		} else return false;
+		return true;
+	});
+	return span;
+}
+
+export function decodeTracesRequest(buf: Uint8Array): OtlpTracesRequest {
+	budget = MAX_DECODED_ELEMENTS;
+	const out: OtlpTracesRequest = { resourceSpans: [] };
+	readMessage(buf, (field, wire, r) => {
+		if (field !== 1 || wire !== WIRE_LEN) return false;
+		spend();
+		const rs: OtlpTracesRequest["resourceSpans"][number] = { scopeSpans: [] };
+		readMessage(r.bytes(), (f, w, rr) => {
+			if (f === 1 && w === WIRE_LEN) rs.resource = decodeResource(rr.bytes());
+			else if (f === 2 && w === WIRE_LEN) {
+				spend();
+				const ss: { scope?: OtlpScope; spans: OtlpSpan[] } = { spans: [] };
+				readMessage(rr.bytes(), (f2, w2, r2) => {
+					if (f2 === 1 && w2 === WIRE_LEN) ss.scope = decodeScope(r2.bytes());
+					else if (f2 === 2 && w2 === WIRE_LEN) ss.spans.push(decodeSpan(r2.bytes()));
+					else return false;
+					return true;
+				});
+				rs.scopeSpans.push(ss);
+			} else return false;
+			return true;
+		});
+		out.resourceSpans.push(rs);
+		return true;
+	});
+	return out;
+}
+
 /** Flatten OTLP attributes into plain values (int64 → number when it fits). */
 export function flattenAttributes(attrs: OtlpKeyValue[] | undefined): Record<string, unknown> {
 	const out: Record<string, unknown> = {};

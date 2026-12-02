@@ -1,4 +1,5 @@
 import { getLogger } from "@logtape/logtape";
+import { isTransientDbError } from "./db-errors.js";
 import type { OtlpLogsRequest } from "./otlp-protobuf.js";
 import { anyValueToJs, flattenAttributes } from "./otlp-protobuf.js";
 import { deterministicSpanId, traceIdForSession } from "./span-ids.js";
@@ -295,6 +296,7 @@ export async function processLogsRequest(
 					spanCount++;
 					touched.add(traceId);
 				} catch (err) {
+					if (isTransientDbError(err)) throw err;
 					// One bad record must not fail the batch: the exporter would resend
 					// all of it and hit the same record again.
 					failed++;

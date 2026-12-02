@@ -335,8 +335,8 @@ export class SqliteTelemetryProvider implements TelemetryProvider {
 						ROW_NUMBER() OVER (
 							PARTITION BY kind, COALESCE(
 								CASE kind
-									WHEN 'turn' THEN json_extract(attributes, '$.request_id')
-									WHEN 'tool' THEN json_extract(attributes, '$.tool_use_id')
+									WHEN 'turn' THEN NULLIF(json_extract(attributes, '$.request_id'), '')
+									WHEN 'tool' THEN NULLIF(json_extract(attributes, '$.tool_use_id'), '')
 								END,
 								span_id)
 							ORDER BY (json_extract(attributes, '$.sources') IS NOT NULL) DESC, started_at

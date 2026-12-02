@@ -308,6 +308,62 @@ describe("Claude Code transcript parser", () => {
 		expect(bash?.input_summary).toBe("ls -la");
 	});
 
+	test("a line the database rejects does not fail the batch", async () => {
+		// Postgres refuses values SQLite stores (timestamps, BIGINT); simulate that.
+		const real = telemetry;
+		const picky = Object.assign(Object.create(real), {
+			upsertSpan: async (...args: Parameters<SqliteTelemetryProvider["upsertSpan"]>) => {
+				if (args[0].attributes?.request_id === "req_2") throw new Error("invalid input syntax");
+				return real.upsertSpan(...args);
+			},
+		});
+		setTelemetryProvider(picky);
+		const res = await sendTranscript();
+		expect(res.status).toBe(200);
+		const spans = await real.getSpansForTrace(traceId);
+		expect(spans.some((s) => s.span_id === deterministicSpanId(traceId, "turn", "req_1"))).toBe(
+			true,
+		);
+		expect(spans.some((s) => s.span_id === deterministicSpanId(traceId, "turn", "req_3"))).toBe(
+			true,
+		);
+	});
+
+	test("malformed timestamps and token counts are skipped, not stored", async () => {
+		const bad = [
+			base("n/a", { type: "user", promptId: "pX", message: { role: "user", content: "x" } }),
+			base("2025-12-01T11:00:00.000Z", {
+				type: "assistant",
+				requestId: "req_frac",
+				message: {
+					id: "m",
+					model: MODEL,
+					content: [],
+					usage: { input_tokens: 1.5, output_tokens: -3 },
+				},
+			}),
+		];
+		const res = await testApp.request("/telemetry/ingest/events", {
+			method: "POST",
+			headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+			body: JSON.stringify({
+				host: "laptop",
+				events: bad.map((line, i) => ({
+					source: "claude-code",
+					file: "projects/x/bad.jsonl",
+					offset: i,
+					line: JSON.stringify(line),
+				})),
+			}),
+		});
+		expect(res.status).toBe(200);
+		const spans = await telemetry.getSpansForTrace(traceId);
+		expect(spans.some((s) => s.kind === "prompt")).toBe(false);
+		const turn = spans.find((s) => s.span_id === deterministicSpanId(traceId, "turn", "req_frac"));
+		expect(turn?.input_tokens).toBe(0);
+		expect(turn?.output_tokens).toBe(0);
+	});
+
 	test("another user cannot add to a trace they don't own", async () => {
 		await sendTranscript();
 		const before = await telemetry.getTrace(traceId);

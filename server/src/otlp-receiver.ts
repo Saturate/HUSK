@@ -8,13 +8,19 @@ import { calculateCost } from "./cost.js";
 import { getDb } from "./db.js";
 import type { AppEnv } from "./env.js";
 import { storeMetricsRequest } from "./otel-metrics.js";
-import { parseJsonLogsRequest, parseJsonMetricsRequest } from "./otlp-json.js";
+import {
+	parseJsonLogsRequest,
+	parseJsonMetricsRequest,
+	parseJsonTracesRequest,
+} from "./otlp-json.js";
 import { processLogsRequest } from "./otlp-log-converter.js";
 import {
 	type OtlpLogsRequest,
 	type OtlpMetricsRequest,
+	type OtlpTracesRequest,
 	decodeLogsRequest,
 	decodeMetricsRequest,
+	decodeTracesRequest,
 } from "./otlp-protobuf.js";
 import type { SpanKind } from "./telemetry.js";
 import { getTelemetryProviderOrNull } from "./telemetry.js";
@@ -33,31 +39,6 @@ interface OtlpAttribute {
 		boolValue?: boolean;
 		arrayValue?: { values: Array<{ stringValue?: string }> };
 	};
-}
-
-interface OtlpSpan {
-	traceId: string;
-	spanId: string;
-	parentSpanId?: string;
-	name: string;
-	kind: number;
-	startTimeUnixNano: string;
-	endTimeUnixNano?: string;
-	status?: { code?: number; message?: string };
-	attributes?: OtlpAttribute[];
-}
-
-interface OtlpScopeSpans {
-	spans: OtlpSpan[];
-}
-
-interface OtlpResourceSpans {
-	resource?: { attributes?: OtlpAttribute[] };
-	scopeSpans: OtlpScopeSpans[];
-}
-
-interface OtlpTraceRequest {
-	resourceSpans: OtlpResourceSpans[];
 }
 
 // --- Helpers ---
@@ -153,15 +134,22 @@ otlpReceiver.use("/v1/*", async (c, next) => {
 });
 
 otlpReceiver.post("/v1/traces", async (c) => {
-	const provider = getTelemetryProviderOrNull();
-	if (!provider) return c.json({}, 503);
+	const raw = await readOtlpBody(c);
+	if (!raw.ok) return raw.res;
 
-	let body: OtlpTraceRequest;
+	let body: OtlpTracesRequest | null;
 	try {
-		body = (await c.req.json()) as OtlpTraceRequest;
+		body = raw.protobuf
+			? decodeTracesRequest(raw.bytes)
+			: parseJsonTracesRequest(JSON.parse(new TextDecoder().decode(raw.bytes)));
 	} catch {
-		return c.json({ error: "Invalid JSON" }, 400);
+		body = null;
 	}
+	if (!body) return c.json({ error: "Invalid OTLP traces payload" }, 400);
+
+	// Telemetry disabled: accept and drop, so exporters and the relay don't retry forever.
+	const provider = getTelemetryProviderOrNull();
+	if (!provider) return c.json({});
 
 	if (!body.resourceSpans?.length) {
 		log.warn("No resourceSpans in OTLP body");
@@ -216,6 +204,9 @@ otlpReceiver.post("/v1/traces", async (c) => {
 								error: err instanceof Error ? err.message : String(err),
 							});
 						}
+						// Another key may have created it between the read and the insert.
+						const created = await provider.getTrace(traceId);
+						if (!created || !canWriteTrace(created, apiKeyId)) forbiddenTraces.add(traceId);
 					}
 				}
 
@@ -292,6 +283,7 @@ otlpReceiver.post("/v1/traces", async (c) => {
 						attributes: Object.keys(remainingAttrs).length > 0 ? remainingAttrs : null,
 						linkedTraceId: domain.linkedTraceId,
 					});
+					if (status === "error") await provider.updateSpan(span.spanId, { status });
 					spanCount++;
 				} catch (err) {
 					log.warn("Failed to create span {id}: {error}", {

@@ -4,6 +4,7 @@ import type {
 	OtlpKeyValue,
 	OtlpLogsRequest,
 	OtlpMetricsRequest,
+	OtlpTracesRequest,
 } from "./otlp-protobuf.js";
 
 // OTLP/JSON allows int64 as number or string; normalize to the protobuf
@@ -103,6 +104,34 @@ const metricsRequest = z.object({
 		)
 		.default([]),
 });
+
+const span = z.object({
+	traceId: z.string(),
+	spanId: z.string(),
+	parentSpanId: z.string().optional(),
+	name: z.string(),
+	kind: z.number().default(0),
+	startTimeUnixNano: int64,
+	endTimeUnixNano: int64.optional(),
+	status: z.object({ code: z.number().optional(), message: z.string().optional() }).optional(),
+	attributes,
+});
+
+const tracesRequest = z.object({
+	resourceSpans: z
+		.array(
+			z.object({
+				resource,
+				scopeSpans: z.array(z.object({ scope, spans: z.array(span).default([]) })).default([]),
+			}),
+		)
+		.default([]),
+});
+
+export function parseJsonTracesRequest(body: unknown): OtlpTracesRequest | null {
+	const parsed = tracesRequest.safeParse(body);
+	return parsed.success ? parsed.data : null;
+}
 
 export function parseJsonLogsRequest(body: unknown): OtlpLogsRequest | null {
 	const parsed = logsRequest.safeParse(body);

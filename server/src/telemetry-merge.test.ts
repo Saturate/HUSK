@@ -251,6 +251,22 @@ describe("merge-safe telemetry writes", () => {
 		expect(trace?.total_tool_calls).toBe(1);
 	});
 
+	test("legacy rows with an empty tool_use_id are not collapsed into one", async () => {
+		await telemetry.ensureTrace({ traceId, apiKeyId });
+		for (const n of [1, 2, 3]) {
+			await telemetry.createSpan({
+				traceId,
+				spanId: `legacyempty00000${n}`,
+				kind: "tool",
+				name: "tool/Bash",
+				startedAt: `2026-12-01T10:00:0${n}.000Z`,
+				attributes: { tool_use_id: "" },
+			});
+		}
+		await telemetry.recomputeTraceTotals(traceId);
+		expect((await telemetry.getTrace(traceId))?.total_tool_calls).toBe(3);
+	});
+
 	test("recomputeTraceTotals derives totals from spans and is idempotent", async () => {
 		await telemetry.ensureTrace({ traceId, apiKeyId });
 		await telemetry.upsertSpan(transcriptTurn);
