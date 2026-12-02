@@ -18,6 +18,8 @@ pub struct RunOptions {
     pub interval: Duration,
     /// None disables the OTLP relay.
     pub relay_addr: Option<SocketAddr>,
+    /// Ignore session logs not modified since this time (limits the first backfill).
+    pub since: Option<std::time::SystemTime>,
 }
 
 /// Rescan and ship session logs every `interval`, and serve the OTLP relay,
@@ -61,7 +63,7 @@ pub async fn run(
     let mut collector = Collector::new(cfg, shipper);
     let mut state = State::load(&cfg.state_path())?;
     let pass_opts = PassOptions {
-        since: None,
+        since: opts.since,
         dry_run: false,
     };
 
@@ -73,7 +75,14 @@ pub async fn run(
             () = &mut shutdown => break,
             _ = ticker.tick() => {}
         }
-        match collector.pass(&srcs, &mut state, &pass_opts).await {
+        // A pass can sit in retry backoff for a minute while the server is
+        // down; stop promptly. Abandoning it is safe: cursors only move after
+        // the server accepted a batch, and are saved atomically.
+        let result = tokio::select! {
+            () = &mut shutdown => break,
+            r = collector.pass(&srcs, &mut state, &pass_opts) => r,
+        };
+        match result {
             Ok(s) if s.lines_sent > 0 => {
                 tracing::info!(
                     "shipped {} lines from {} files",

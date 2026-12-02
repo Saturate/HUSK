@@ -304,6 +304,7 @@ async fn run_ships_new_lines_as_they_are_written() {
         let opts = husk_collector::daemon::RunOptions {
             interval: Duration::from_millis(50),
             relay_addr: None,
+            since: None,
         };
         husk_collector::daemon::run(&cfg, &shipper, opts, async {
             let _ = stop_rx.await;
@@ -408,4 +409,40 @@ async fn a_line_that_encodes_too_large_is_skipped_not_fatal() {
         .map(|ev| serde_json::from_str::<Value>(ev["line"].as_str().unwrap()).unwrap()["n"].clone())
         .collect();
     assert_eq!(ns, [json!(1), json!(2)]);
+}
+
+#[tokio::test]
+async fn run_stops_promptly_while_retrying_a_down_server() {
+    let (url, stub) = start_stub().await;
+    stub.lock().unwrap().failures = vec![StatusCode::SERVICE_UNAVAILABLE; 50];
+    let e = env(&url);
+    append(
+        &e.claude.join("projects/-Users-me-app/s1.jsonl"),
+        &format!("{}\n", line(1)),
+    );
+
+    let cfg = e.cfg.clone();
+    let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
+    let handle = tokio::spawn(async move {
+        let shipper = Shipper::new(&cfg.server_url, &cfg.api_key, &cfg.host).unwrap();
+        let opts = husk_collector::daemon::RunOptions {
+            interval: Duration::from_millis(50),
+            relay_addr: None,
+            since: None,
+        };
+        husk_collector::daemon::run(&cfg, &shipper, opts, async {
+            let _ = stop_rx.await;
+        })
+        .await
+    });
+    // Let the first pass get into its retry backoff (1 s, 2 s, ...).
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let started = std::time::Instant::now();
+    stop_tx.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(2), handle)
+        .await
+        .expect("run did not stop within 2 s")
+        .unwrap()
+        .unwrap();
+    assert!(started.elapsed() < Duration::from_secs(2));
 }

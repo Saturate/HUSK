@@ -40,6 +40,9 @@ enum Command {
         /// Don't start the local OTLP relay
         #[arg(long)]
         no_relay: bool,
+        /// Only ship session logs modified on or after this date (YYYY-MM-DD)
+        #[arg(long)]
+        since: Option<String>,
     },
     /// Show configuration, server reachability and per-source progress
     Status,
@@ -81,10 +84,18 @@ async fn main() -> Result<()> {
                 summary.batches
             );
         }
-        Command::Run { interval, no_relay } => {
+        Command::Run {
+            interval,
+            no_relay,
+            since,
+        } => {
+            let since = since
+                .map(|s| parse_date(&s).with_context(|| format!("invalid --since date: {s}")))
+                .transpose()?;
             let opts = daemon::RunOptions {
                 interval: std::time::Duration::from_secs(interval.max(1)),
                 relay_addr: (!no_relay).then_some(cfg.relay_listen),
+                since,
             };
             daemon::run(&cfg, &shipper, opts, shutdown_signal()).await?;
         }
