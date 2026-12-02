@@ -126,7 +126,6 @@ impl<'a> Collector<'a> {
 
                 loop {
                     let room = self.cfg.max_batch_bytes.saturating_sub(batch.bytes);
-                    let overhead = EVENT_OVERHEAD + file_id.len();
                     let lines_left = MAX_EVENTS_PER_BATCH - batch.events.len();
                     let read = read_lines(
                         &path,
@@ -134,27 +133,38 @@ impl<'a> Collector<'a> {
                         room.max(1),
                         lines_left,
                         MAX_LINE_BYTES,
-                        overhead,
+                        EVENT_OVERHEAD + file_id.len(),
                     )?;
                     if read.next_offset == stream.offset {
                         break;
                     }
-                    stream.offset = read.next_offset;
                     stream.skipped_lines += read.skipped;
                     summary.lines_skipped += read.skipped;
 
-                    batch.bytes += read.cost;
                     for line in read.lines {
                         let hint = source.hint(&line.text);
                         let project = self.projects.resolve(hint.cwd.as_deref(), hint.git_branch);
-                        batch.events.push(Event {
+                        let event = Event {
                             source: source.name(),
                             file: file_id.clone(),
                             offset: line.offset,
                             project,
                             line: line.text,
-                        });
+                        };
+                        // Exact encoded size: the read budget is only an estimate,
+                        // and the server refuses bodies over 16 MB for good.
+                        let size = serde_json::to_vec(&event)?.len() + 1;
+                        if batch.bytes + size > self.cfg.max_batch_bytes && !batch.events.is_empty()
+                        {
+                            let mut upto = stream.clone();
+                            upto.offset = line.offset;
+                            batch.pending.insert(key.clone(), upto);
+                            self.flush(&mut batch, state, opts, &mut summary).await?;
+                        }
+                        batch.bytes += size;
+                        batch.events.push(event);
                     }
+                    stream.offset = read.next_offset;
                     batch.pending.insert(key.clone(), stream.clone());
 
                     if batch.bytes >= self.cfg.max_batch_bytes

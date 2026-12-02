@@ -1,6 +1,5 @@
 use std::future::Future;
 use std::net::SocketAddr;
-use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -37,20 +36,22 @@ pub async fn run(
         spool_max_bytes: cfg.spool_max_bytes,
     })?;
 
-    let relay_task = match opts.relay_addr {
+    let relay_tasks = match opts.relay_addr {
         Some(addr) => {
             let listener = tokio::net::TcpListener::bind(addr)
                 .await
                 .with_context(|| format!("binding OTLP relay on {addr}"))?;
             tracing::info!("OTLP relay listening on http://{addr}");
             let router = relay.router();
-            Some(tokio::spawn(async move {
+            let server = tokio::spawn(async move {
                 if let Err(e) = axum::serve(listener, router).await {
                     tracing::error!("OTLP relay stopped: {e}");
                 }
-            }))
+            });
+            let drainer = tokio::spawn(relay.clone().run_drain(Duration::from_secs(5)));
+            vec![server, drainer]
         }
-        None => None,
+        None => vec![],
     };
 
     let srcs = sources::enabled_sources(cfg);
@@ -84,23 +85,10 @@ pub async fn run(
                 state = State::load(&cfg.state_path())?;
             }
         }
-        if let Err(e) = drain(&relay).await {
-            tracing::warn!("OTLP spool drain failed: {e:#}");
-        }
     }
 
-    if let Some(task) = relay_task {
+    for task in relay_tasks {
         task.abort();
-    }
-    Ok(())
-}
-
-async fn drain(relay: &Arc<Relay>) -> Result<()> {
-    if relay.spooled() > 0 {
-        let sent = relay.drain().await?;
-        if sent > 0 {
-            tracing::info!("forwarded {sent} spooled OTLP requests");
-        }
     }
     Ok(())
 }

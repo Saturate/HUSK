@@ -1,6 +1,10 @@
 //! Local OTLP/HTTP relay. Agent tools export OTel to 127.0.0.1:4318; the
-//! relay adds the HUSK API key and forwards to the server unchanged, and
-//! spools to disk while the server is unreachable so nothing is dropped.
+//! relay writes each request to a disk spool, answers at once, and a
+//! background drain forwards it to the server with the HUSK API key.
+//!
+//! Spool-first means the exporter never waits on the network: a server that
+//! hangs instead of refusing would otherwise make exporters time out (and
+//! cancel the request) before anything was saved.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -14,7 +18,7 @@ use axum::extract::{DefaultBodyLimit, Path as AxPath, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Notify};
 
 /// Matches the server's OTLP body cap.
 pub const MAX_BODY_BYTES: usize = 4 * 1024 * 1024;
@@ -30,8 +34,10 @@ pub struct RelayConfig {
 pub struct Relay {
     cfg: RelayConfig,
     client: reqwest::Client,
-    /// Serialises spool writes and drains so order is kept per signal.
-    spool_lock: Mutex<()>,
+    /// Only one drain at a time, so each signal is forwarded in order.
+    drain_lock: Mutex<()>,
+    /// Wakes the background drain when a request is spooled.
+    wake: Notify,
     seq: AtomicU64,
     pub dropped: AtomicU64,
 }
@@ -114,7 +120,8 @@ impl Relay {
         Ok(Arc::new(Self {
             cfg,
             client,
-            spool_lock: Mutex::new(()),
+            drain_lock: Mutex::new(()),
+            wake: Notify::new(),
             seq: AtomicU64::new(0),
             dropped: AtomicU64::new(0),
         }))
@@ -145,14 +152,35 @@ impl Relay {
         }
     }
 
-    /// Spooled requests, oldest first. Names start with a zero-padded
-    /// timestamp and sequence, so lexical order is arrival order.
-    fn spool_entries(&self) -> Result<Vec<Spooled>> {
+    fn spool_paths(&self) -> Result<Vec<PathBuf>> {
         let mut paths: Vec<PathBuf> = std::fs::read_dir(&self.cfg.spool_dir)?
             .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.extension().is_none_or(|e| e != "tmp"))
             .collect();
+        // Names start with a zero-padded timestamp and sequence, so lexical
+        // order is arrival order.
         paths.sort();
-        Ok(paths.into_iter().filter_map(parse_spool_name).collect())
+        Ok(paths)
+    }
+
+    /// Spooled requests waiting to be forwarded, oldest first.
+    fn spool_entries(&self) -> Result<Vec<Spooled>> {
+        Ok(self
+            .spool_paths()?
+            .into_iter()
+            .filter_map(parse_spool_name)
+            .collect())
+    }
+
+    /// Requests the server refused, kept aside for inspection.
+    pub fn rejected(&self) -> usize {
+        self.spool_paths()
+            .map(|p| {
+                p.iter()
+                    .filter(|p| p.extension().is_some_and(|e| e == "rejected"))
+                    .count()
+            })
+            .unwrap_or(0)
     }
 
     pub fn spooled(&self) -> usize {
@@ -178,15 +206,15 @@ impl Relay {
         self.enforce_cap()
     }
 
-    /// Drop the oldest spooled requests beyond the size cap; a long outage
-    /// must not fill the disk.
+    /// Drop the oldest files (pending or rejected) beyond the size cap; a
+    /// long outage must not fill the disk.
     fn enforce_cap(&self) -> Result<()> {
         let sizes: Vec<(PathBuf, u64)> = self
-            .spool_entries()?
+            .spool_paths()?
             .into_iter()
-            .map(|s| {
-                let len = std::fs::metadata(&s.path).map(|m| m.len()).unwrap_or(0);
-                (s.path, len)
+            .map(|p| {
+                let len = std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
+                (p, len)
             })
             .collect();
         let mut total: u64 = sizes.iter().map(|(_, l)| l).sum();
@@ -206,7 +234,7 @@ impl Relay {
     /// Forward spooled requests oldest first, per signal. A signal stops at
     /// its first failure; the other signals carry on.
     pub async fn drain(&self) -> Result<usize> {
-        let _guard = self.spool_lock.lock().await;
+        let _guard = self.drain_lock.lock().await;
         let mut sent = 0;
         let mut blocked: Vec<String> = Vec::new();
         for entry in self.spool_entries()? {
@@ -235,26 +263,32 @@ impl Relay {
         Ok(sent)
     }
 
-    async fn accept(&self, signal: &str, content_type: &str, gzip: bool, body: Bytes) -> Response {
-        let _guard = self.spool_lock.lock().await;
-        // While this signal has a backlog, new data queues behind it to keep order.
-        let backlog = self
-            .spool_entries()
-            .map(|entries| entries.iter().any(|e| e.signal == signal))
-            .unwrap_or(false);
-        if !backlog {
-            match self.forward(signal, content_type, gzip, body.clone()).await {
-                Forward::Accepted => return (StatusCode::OK, "{}").into_response(),
-                Forward::Rejected(status) => return status.into_response(),
-                Forward::Unavailable => {}
+    fn accept(&self, signal: &str, content_type: &str, gzip: bool, body: &[u8]) -> Response {
+        match self.spool(signal, content_type, gzip, body) {
+            Ok(()) => {
+                self.wake.notify_one();
+                (StatusCode::OK, "{}").into_response()
             }
-        }
-        match self.spool(signal, content_type, gzip, &body) {
-            Ok(()) => (StatusCode::OK, "{}").into_response(),
             Err(e) => {
                 tracing::error!("could not spool OTLP request: {e:#}");
                 // Let the exporter retry rather than lose the data silently.
                 StatusCode::SERVICE_UNAVAILABLE.into_response()
+            }
+        }
+    }
+
+    /// Forward spooled requests whenever one arrives, and every `interval`
+    /// to retry after an outage.
+    pub async fn run_drain(self: Arc<Self>, interval: Duration) {
+        loop {
+            tokio::select! {
+                () = self.wake.notified() => {}
+                () = tokio::time::sleep(interval) => {}
+            }
+            match self.drain().await {
+                Ok(n) if n > 0 => tracing::debug!("forwarded {n} OTLP requests"),
+                Ok(_) => {}
+                Err(e) => tracing::warn!("OTLP drain failed: {e:#}"),
             }
         }
     }
@@ -315,7 +349,7 @@ async fn handle(
     } else {
         "application/json"
     };
-    relay.accept(&signal, content_type, gzip, body).await
+    relay.accept(&signal, content_type, gzip, &body)
 }
 
 #[cfg(test)]

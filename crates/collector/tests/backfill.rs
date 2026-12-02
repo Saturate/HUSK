@@ -359,3 +359,31 @@ async fn caps_events_per_batch_below_the_server_limit() {
     );
     assert_eq!(sizes.iter().sum::<usize>(), 9_000);
 }
+
+#[tokio::test]
+async fn no_batch_exceeds_the_cap_except_a_single_oversized_line() {
+    let (url, stub) = start_stub().await;
+    let mut e = env(&url);
+    e.cfg.max_batch_bytes = 4_000;
+    let main = e.claude.join("projects/-Users-me-app/s1.jsonl");
+    // Escape-heavy lines: every quote doubles when JSON-encoded.
+    let quoty = format!("{{\"q\":\"{}\"}}", "\\\"".repeat(400));
+    for n in 0..6 {
+        append(&main, &format!("{}\n{quoty}\n", line(n)));
+    }
+    // One line bigger than the whole cap must still go out, on its own.
+    let big = format!("{{\"big\":\"{}\"}}", "x".repeat(10_000));
+    append(&main, &format!("{big}\n{}\n", line(99)));
+
+    run_pass(&e.cfg).await.unwrap();
+    let batches = stub.lock().unwrap().batches.clone();
+    for b in &batches {
+        let n = b["events"].as_array().unwrap().len();
+        let size = serde_json::to_vec(&b["events"]).unwrap().len();
+        assert!(
+            size <= 4_000 || n == 1,
+            "batch of {n} events is {size} bytes"
+        );
+    }
+    assert_eq!(sent_events(&stub).len(), 14);
+}
