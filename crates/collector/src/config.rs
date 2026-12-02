@@ -149,8 +149,13 @@ pub fn load(server_url_override: Option<String>) -> Result<Config> {
         bail!("[collector] max_batch_bytes must be between 64 KiB and 8 MiB");
     }
     // The relay sends with the user's API key, so it only ever serves this machine.
-    if !relay_listen.ip().is_loopback() {
-        bail!("[collector] relay_listen must be a loopback address (127.0.0.1 or ::1)");
+    // Exactly the addresses the relay's Host check accepts.
+    let loopback: [std::net::IpAddr; 2] = [
+        std::net::Ipv4Addr::LOCALHOST.into(),
+        std::net::Ipv6Addr::LOCALHOST.into(),
+    ];
+    if !loopback.contains(&relay_listen.ip()) {
+        bail!("[collector] relay_listen must be 127.0.0.1 or [::1]");
     }
 
     Ok(Config {

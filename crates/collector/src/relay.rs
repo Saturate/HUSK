@@ -241,13 +241,25 @@ impl Relay {
             if blocked.contains(&entry.signal) {
                 continue;
             }
-            let body = Bytes::from(std::fs::read(&entry.path)?);
+            let body = match std::fs::read(&entry.path) {
+                Ok(b) => Bytes::from(b),
+                // Removed by the size cap meanwhile, or unreadable: skip it
+                // rather than stall every signal's drain.
+                Err(e) => {
+                    tracing::warn!("skipping spooled {}: {e}", entry.path.display());
+                    continue;
+                }
+            };
             match self
                 .forward(&entry.signal, entry.content_type, entry.gzip, body)
                 .await
             {
                 Forward::Accepted => {
-                    std::fs::remove_file(&entry.path)?;
+                    if let Err(e) = std::fs::remove_file(&entry.path)
+                        && e.kind() != std::io::ErrorKind::NotFound
+                    {
+                        return Err(e.into());
+                    }
                     sent += 1;
                 }
                 Forward::Rejected(status) => {

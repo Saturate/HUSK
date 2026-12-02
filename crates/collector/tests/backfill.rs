@@ -387,3 +387,25 @@ async fn no_batch_exceeds_the_cap_except_a_single_oversized_line() {
     }
     assert_eq!(sent_events(&stub).len(), 14);
 }
+
+#[tokio::test]
+async fn a_line_that_encodes_too_large_is_skipped_not_fatal() {
+    let (url, stub) = start_stub().await;
+    let e = env(&url);
+    let main = e.claude.join("projects/-Users-me-app/s1.jsonl");
+    // NUL bytes encode as \u0000 (6x): 3 MiB raw passes the raw-size check
+    // but is ~18 MiB as JSON, over the server's 16 MiB body cap.
+    let mut bytes = format!("{}\n", line(1)).into_bytes();
+    bytes.extend(std::iter::repeat_n(0u8, 3 * 1024 * 1024));
+    bytes.push(b'\n');
+    bytes.extend(format!("{}\n", line(2)).into_bytes());
+    std::fs::write(&main, bytes).unwrap();
+
+    let summary = run_pass(&e.cfg).await.unwrap();
+    assert_eq!(summary.lines_skipped, 1);
+    let ns: Vec<_> = sent_events(&stub)
+        .iter()
+        .map(|ev| serde_json::from_str::<Value>(ev["line"].as_str().unwrap()).unwrap()["n"].clone())
+        .collect();
+    assert_eq!(ns, [json!(1), json!(2)]);
+}

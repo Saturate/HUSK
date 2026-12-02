@@ -34,6 +34,11 @@ pub struct PassOptions {
 /// JSON envelope per event besides the line itself (source, offset, project).
 const EVENT_OVERHEAD: usize = 256;
 
+/// Largest single event that still fits the server's 16 MiB body cap with
+/// room for the batch envelope. Control bytes or invalid UTF-8 can make a
+/// line several times larger once JSON-encoded, past the raw-size check.
+const MAX_EVENT_BYTES: usize = 16 * 1024 * 1024 - 64 * 1024;
+
 /// The server refuses batches over 5000 events; keep clear of it.
 pub const MAX_EVENTS_PER_BATCH: usize = 4000;
 
@@ -154,6 +159,11 @@ impl<'a> Collector<'a> {
                         // Exact encoded size: the read budget is only an estimate,
                         // and the server refuses bodies over 16 MB for good.
                         let size = serde_json::to_vec(&event)?.len() + 1;
+                        if size > MAX_EVENT_BYTES {
+                            stream.skipped_lines += 1;
+                            summary.lines_skipped += 1;
+                            continue;
+                        }
                         if batch.bytes + size > self.cfg.max_batch_bytes && !batch.events.is_empty()
                         {
                             let mut upto = stream.clone();

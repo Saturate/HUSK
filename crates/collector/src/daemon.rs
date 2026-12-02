@@ -48,11 +48,15 @@ pub async fn run(
                     tracing::error!("OTLP relay stopped: {e}");
                 }
             });
-            let drainer = tokio::spawn(relay.clone().run_drain(Duration::from_secs(5)));
-            vec![server, drainer]
+            vec![server]
         }
         None => vec![],
     };
+    // Also with --no-relay: requests spooled on an earlier run still go out.
+    let mut relay_tasks = relay_tasks;
+    relay_tasks.push(tokio::spawn(
+        relay.clone().run_drain(Duration::from_secs(5)),
+    ));
 
     let srcs = sources::enabled_sources(cfg);
     let mut collector = Collector::new(cfg, shipper);
