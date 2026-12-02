@@ -92,6 +92,27 @@ describe("resending a batch is safe", () => {
 		expect(spanCount()).toBe(3);
 	});
 
+	test("spans that arrive before their trace are stored, and the trace fills in later", async () => {
+		const early = traceIdForSession("arrives-later");
+		const res = await post(victim.raw, "/telemetry/ingest/spans", {
+			spans: [span("cccc000000000001", { trace_id: early })],
+		});
+		expect(res.status).toBe(201);
+		expect(await res.json()).toEqual({ created: 1 });
+
+		const start = await post(victim.raw, "/telemetry/ingest/traces", {
+			trace_id: early,
+			project: "me/app",
+			git_branch: "main",
+		});
+		expect(start.ok).toBe(true);
+		const trace = await telemetry.getTrace(early);
+		expect(trace?.project).toBe("me/app");
+		expect(trace?.git_branch).toBe("main");
+		expect(trace?.api_key_id).toBe(victim.id);
+		expect(await telemetry.getSpansForTrace(early)).toHaveLength(1);
+	});
+
 	test("error status is stored with the span, not patched afterwards", async () => {
 		await post(victim.raw, "/telemetry/ingest/spans", {
 			spans: [span("bbbb000000000003", { status: "error" })],

@@ -7,7 +7,7 @@ import { handleEventsIngest } from "./ingest-events.js";
 import { getCachedFindings, scanLogFiles, scanRecentTraces, scanTrace } from "./secret-scanner.js";
 import { getTelemetryProviderOrNull } from "./telemetry.js";
 import { compressTraceIfReady } from "./trace-compression-listener.js";
-import { type TraceAccess, traceAccess } from "./trace-ownership.js";
+import { type TraceAccess, canWriteTrace, traceAccess } from "./trace-ownership.js";
 
 const log = getLogger(["husk", "telemetry-api"]);
 
@@ -68,12 +68,9 @@ ingestApi.post("/traces", async (c) => {
 		return c.json({ ok: true });
 	}
 
-	if (access === "allowed") {
-		const existing = await provider.getTrace(body.trace_id);
-		return c.json({ trace_id: body.trace_id, id: existing?.id }, 200);
-	}
-
-	const trace = await provider.startTrace({
+	// Spans may have created the trace already (they can arrive first); this
+	// fills in what they couldn't know, such as project and branch.
+	const trace = await provider.ensureTrace({
 		traceId: body.trace_id,
 		apiKeyId,
 		project: body.project,
@@ -83,7 +80,7 @@ ingestApi.post("/traces", async (c) => {
 		startedAt: body.started_at,
 	});
 
-	return c.json({ trace_id: trace.trace_id, id: trace.id }, 201);
+	return c.json({ trace_id: trace.trace_id, id: trace.id }, access === "missing" ? 201 : 200);
 });
 
 ingestApi.post("/spans", async (c) => {
@@ -135,6 +132,17 @@ ingestApi.post("/spans", async (c) => {
 		let traceOk = access.get(s.trace_id);
 		if (!traceOk) {
 			traceOk = await traceAccess(provider, s.trace_id, apiKeyId);
+			if (traceOk === "missing") {
+				// The trace request may have failed or timed out while its spans got
+				// through. Create the trace (first writer owns it) rather than drop
+				// spans the client will now consider sent.
+				const created = await provider.ensureTrace({
+					traceId: s.trace_id,
+					apiKeyId,
+					startedAt: s.started_at,
+				});
+				traceOk = canWriteTrace(created, apiKeyId) ? "allowed" : "forbidden";
+			}
 			access.set(s.trace_id, traceOk);
 		}
 		if (traceOk !== "allowed") {
