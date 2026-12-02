@@ -17,7 +17,7 @@ use axum::routing::post;
 use tokio::sync::Mutex;
 
 /// Matches the server's OTLP body cap.
-pub const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
+pub const MAX_BODY_BYTES: usize = 4 * 1024 * 1024;
 const SIGNALS: [&str; 3] = ["logs", "metrics", "traces"];
 
 pub struct RelayConfig {
@@ -30,7 +30,7 @@ pub struct RelayConfig {
 pub struct Relay {
     cfg: RelayConfig,
     client: reqwest::Client,
-    /// Serialises spool writes and drains so order is kept.
+    /// Serialises spool writes and drains so order is kept per signal.
     spool_lock: Mutex<()>,
     seq: AtomicU64,
     pub dropped: AtomicU64,
@@ -38,19 +38,75 @@ pub struct Relay {
 
 enum Forward {
     Accepted,
-    /// The server rejected the payload itself; spooling would not help.
-    Rejected(StatusCode, String),
+    /// The server refused the payload itself; retrying would not help.
+    Rejected(StatusCode),
     Unavailable,
 }
 
+/// One spooled request: everything needed to replay it.
+struct Spooled {
+    path: PathBuf,
+    signal: String,
+    content_type: &'static str,
+    gzip: bool,
+}
+
 fn is_protobuf(content_type: &str) -> bool {
-    content_type.to_ascii_lowercase().contains("protobuf")
+    content_type
+        .to_ascii_lowercase()
+        .starts_with("application/x-protobuf")
+}
+
+fn is_json(content_type: &str) -> bool {
+    content_type
+        .to_ascii_lowercase()
+        .starts_with("application/json")
+}
+
+/// The OTLP spec only allows retrying these; anything else is final.
+fn is_retryable(status: StatusCode) -> bool {
+    matches!(status.as_u16(), 429 | 502 | 503 | 504)
+}
+
+fn is_loopback_host(host: &str) -> bool {
+    let name = if let Some(rest) = host.strip_prefix('[') {
+        rest.split(']').next().unwrap_or("")
+    } else {
+        host.rsplit_once(':').map_or(host, |(h, _)| h)
+    };
+    matches!(name, "127.0.0.1" | "localhost" | "::1")
+}
+
+fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // Spooled payloads carry prompts and tool parameters.
+        opts.mode(0o600);
+    }
+    let mut f = opts.open(path)?;
+    f.write_all(data)?;
+    f.sync_all()
 }
 
 impl Relay {
     pub fn new(cfg: RelayConfig) -> Result<Arc<Self>> {
         std::fs::create_dir_all(&cfg.spool_dir)
             .with_context(|| format!("creating {}", cfg.spool_dir.display()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&cfg.spool_dir, std::fs::Permissions::from_mode(0o700))?;
+        }
+        // A crash between write and rename leaves a .tmp that is never replayed.
+        for entry in std::fs::read_dir(&cfg.spool_dir)?.flatten() {
+            if entry.path().extension().is_some_and(|e| e == "tmp") {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
         let client = reqwest::Client::builder()
             .user_agent(concat!("husk-collector/", env!("CARGO_PKG_VERSION")))
             .timeout(Duration::from_secs(30))
@@ -71,45 +127,39 @@ impl Relay {
             .with_state(self.clone())
     }
 
-    async fn forward(&self, signal: &str, content_type: &str, body: Bytes) -> Forward {
-        let res = self
+    async fn forward(&self, signal: &str, content_type: &str, gzip: bool, body: Bytes) -> Forward {
+        let mut req = self
             .client
             .post(format!("{}/v1/{signal}", self.cfg.upstream))
             .bearer_auth(&self.cfg.api_key)
             .header("Content-Type", content_type)
-            .body(body)
-            .send()
-            .await;
-        match res {
+            .body(body);
+        if gzip {
+            req = req.header("Content-Encoding", "gzip");
+        }
+        match req.send().await {
             Ok(r) if r.status().is_success() => Forward::Accepted,
-            Ok(r)
-                if r.status() == StatusCode::TOO_MANY_REQUESTS || r.status().is_server_error() =>
-            {
-                Forward::Unavailable
-            }
-            Ok(r) => {
-                let status = r.status();
-                Forward::Rejected(status, r.text().await.unwrap_or_default())
-            }
+            Ok(r) if is_retryable(r.status()) => Forward::Unavailable,
+            Ok(r) => Forward::Rejected(r.status()),
             Err(_) => Forward::Unavailable,
         }
     }
 
-    fn spool_files(&self) -> Result<Vec<PathBuf>> {
-        let mut files: Vec<PathBuf> = std::fs::read_dir(&self.cfg.spool_dir)?
+    /// Spooled requests, oldest first. Names start with a zero-padded
+    /// timestamp and sequence, so lexical order is arrival order.
+    fn spool_entries(&self) -> Result<Vec<Spooled>> {
+        let mut paths: Vec<PathBuf> = std::fs::read_dir(&self.cfg.spool_dir)?
             .filter_map(|e| e.ok().map(|e| e.path()))
-            .filter(|p| p.extension().is_some_and(|e| e == "pb" || e == "json"))
             .collect();
-        // Names start with a zero-padded timestamp + sequence, so this is arrival order.
-        files.sort();
-        Ok(files)
+        paths.sort();
+        Ok(paths.into_iter().filter_map(parse_spool_name).collect())
     }
 
     pub fn spooled(&self) -> usize {
-        self.spool_files().map(|f| f.len()).unwrap_or(0)
+        self.spool_entries().map(|f| f.len()).unwrap_or(0)
     }
 
-    fn spool(&self, signal: &str, content_type: &str, body: &[u8]) -> Result<()> {
+    fn spool(&self, signal: &str, content_type: &str, gzip: bool, body: &[u8]) -> Result<()> {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
@@ -120,9 +170,10 @@ impl Relay {
         } else {
             "json"
         };
-        let name = format!("{nanos:024}-{seq:08}-{signal}.{ext}");
+        let gz = if gzip { ".gz" } else { "" };
+        let name = format!("{nanos:024}-{seq:08}-{signal}.{ext}{gz}");
         let tmp = self.cfg.spool_dir.join(format!("{name}.tmp"));
-        std::fs::write(&tmp, body)?;
+        write_private(&tmp, body)?;
         std::fs::rename(&tmp, self.cfg.spool_dir.join(name))?;
         self.enforce_cap()
     }
@@ -130,73 +181,75 @@ impl Relay {
     /// Drop the oldest spooled requests beyond the size cap; a long outage
     /// must not fill the disk.
     fn enforce_cap(&self) -> Result<()> {
-        let files = self.spool_files()?;
-        let sizes: Vec<(PathBuf, u64)> = files
+        let sizes: Vec<(PathBuf, u64)> = self
+            .spool_entries()?
             .into_iter()
-            .map(|p| {
-                let len = std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
-                (p, len)
+            .map(|s| {
+                let len = std::fs::metadata(&s.path).map(|m| m.len()).unwrap_or(0);
+                (s.path, len)
             })
             .collect();
         let mut total: u64 = sizes.iter().map(|(_, l)| l).sum();
-        let mut i = 0;
-        while total > self.cfg.spool_max_bytes && i < sizes.len() {
-            let (path, len) = &sizes[i];
+        for (path, len) in &sizes {
+            if total <= self.cfg.spool_max_bytes {
+                break;
+            }
             if std::fs::remove_file(path).is_ok() {
                 total -= len;
                 self.dropped.fetch_add(1, Ordering::Relaxed);
                 tracing::warn!("OTLP spool over cap; dropped {}", path.display());
             }
-            i += 1;
         }
         Ok(())
     }
 
-    /// Forward spooled requests oldest first; stop at the first failure.
+    /// Forward spooled requests oldest first, per signal. A signal stops at
+    /// its first failure; the other signals carry on.
     pub async fn drain(&self) -> Result<usize> {
         let _guard = self.spool_lock.lock().await;
         let mut sent = 0;
-        for path in self.spool_files()? {
-            let Some((signal, ext)) = parse_spool_name(&path) else {
+        let mut blocked: Vec<String> = Vec::new();
+        for entry in self.spool_entries()? {
+            if blocked.contains(&entry.signal) {
                 continue;
-            };
-            let content_type = if ext == "pb" {
-                "application/x-protobuf"
-            } else {
-                "application/json"
-            };
-            let body = Bytes::from(std::fs::read(&path)?);
-            match self.forward(&signal, content_type, body).await {
+            }
+            let body = Bytes::from(std::fs::read(&entry.path)?);
+            match self
+                .forward(&entry.signal, entry.content_type, entry.gzip, body)
+                .await
+            {
                 Forward::Accepted => {
-                    std::fs::remove_file(&path)?;
+                    std::fs::remove_file(&entry.path)?;
                     sent += 1;
                 }
-                Forward::Rejected(status, text) => {
+                Forward::Rejected(status) => {
                     // Will never succeed; keep a copy aside for inspection.
-                    tracing::error!(
-                        "server rejected spooled {}: {status} {text}",
-                        path.display()
-                    );
-                    std::fs::rename(&path, path.with_extension(format!("{ext}.rejected")))?;
+                    tracing::error!("server rejected spooled {}: {status}", entry.path.display());
+                    let mut rejected = entry.path.clone().into_os_string();
+                    rejected.push(".rejected");
+                    std::fs::rename(&entry.path, rejected)?;
                 }
-                Forward::Unavailable => break,
+                Forward::Unavailable => blocked.push(entry.signal),
             }
         }
         Ok(sent)
     }
 
-    async fn accept(&self, signal: &str, content_type: &str, body: Bytes) -> Response {
+    async fn accept(&self, signal: &str, content_type: &str, gzip: bool, body: Bytes) -> Response {
         let _guard = self.spool_lock.lock().await;
-        // While a backlog exists, new data queues behind it to keep order.
-        let backlog = self.spool_files().map(|f| !f.is_empty()).unwrap_or(false);
+        // While this signal has a backlog, new data queues behind it to keep order.
+        let backlog = self
+            .spool_entries()
+            .map(|entries| entries.iter().any(|e| e.signal == signal))
+            .unwrap_or(false);
         if !backlog {
-            match self.forward(signal, content_type, body.clone()).await {
+            match self.forward(signal, content_type, gzip, body.clone()).await {
                 Forward::Accepted => return (StatusCode::OK, "{}").into_response(),
-                Forward::Rejected(status, text) => return (status, text).into_response(),
+                Forward::Rejected(status) => return status.into_response(),
                 Forward::Unavailable => {}
             }
         }
-        match self.spool(signal, content_type, &body) {
+        match self.spool(signal, content_type, gzip, &body) {
             Ok(()) => (StatusCode::OK, "{}").into_response(),
             Err(e) => {
                 tracing::error!("could not spool OTLP request: {e:#}");
@@ -207,11 +260,29 @@ impl Relay {
     }
 }
 
-fn parse_spool_name(path: &Path) -> Option<(String, String)> {
-    let ext = path.extension()?.to_str()?.to_string();
-    let stem = path.file_stem()?.to_str()?;
+fn parse_spool_name(path: PathBuf) -> Option<Spooled> {
+    let name = path.file_name()?.to_str()?.to_string();
+    let (rest, gzip) = match name.strip_suffix(".gz") {
+        Some(r) => (r.to_string(), true),
+        None => (name, false),
+    };
+    let (stem, ext) = rest.rsplit_once('.')?;
+    let content_type = match ext {
+        "pb" => "application/x-protobuf",
+        "json" => "application/json",
+        _ => return None,
+    };
     let signal = stem.rsplit('-').next()?.to_string();
-    SIGNALS.contains(&signal.as_str()).then_some((signal, ext))
+    SIGNALS.contains(&signal.as_str()).then_some(Spooled {
+        path,
+        signal,
+        content_type,
+        gzip,
+    })
+}
+
+fn header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    headers.get(name).and_then(|v| v.to_str().ok())
 }
 
 async fn handle(
@@ -223,12 +294,28 @@ async fn handle(
     if !SIGNALS.contains(&signal.as_str()) {
         return StatusCode::NOT_FOUND.into_response();
     }
-    let content_type = headers
-        .get("content-type")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("application/x-protobuf")
-        .to_string();
-    relay.accept(&signal, &content_type, body).await
+    // The relay attaches the user's API key, so only local exporters may use
+    // it. Browsers always send Origin on cross-origin POSTs (OTel SDK
+    // exporters never do), and a DNS-rebinding page arrives with its own Host.
+    if headers.contains_key("origin") || !header(&headers, "host").is_some_and(is_loopback_host) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let content_type = header(&headers, "content-type").unwrap_or("");
+    if !is_protobuf(content_type) && !is_json(content_type) {
+        return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response();
+    }
+    let gzip = match header(&headers, "content-encoding").map(str::to_ascii_lowercase) {
+        None => false,
+        Some(e) if e == "identity" => false,
+        Some(e) if e == "gzip" => true,
+        Some(_) => return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response(),
+    };
+    let content_type = if is_protobuf(content_type) {
+        "application/x-protobuf"
+    } else {
+        "application/json"
+    };
+    relay.accept(&signal, content_type, gzip, body).await
 }
 
 #[cfg(test)]
@@ -237,8 +324,50 @@ mod tests {
 
     #[test]
     fn parses_spool_names() {
-        let p = Path::new("/s/000000000000000000000001-00000002-logs.pb");
-        assert_eq!(parse_spool_name(p), Some(("logs".into(), "pb".into())));
-        assert_eq!(parse_spool_name(Path::new("/s/x-evil.pb")), None);
+        let s = parse_spool_name(PathBuf::from(
+            "/s/000000000000000000000001-00000002-logs.pb",
+        ))
+        .unwrap();
+        assert_eq!(
+            (s.signal.as_str(), s.content_type, s.gzip),
+            ("logs", "application/x-protobuf", false)
+        );
+        let gz = parse_spool_name(PathBuf::from("/s/1-2-metrics.json.gz")).unwrap();
+        assert_eq!(
+            (gz.signal.as_str(), gz.content_type, gz.gzip),
+            ("metrics", "application/json", true)
+        );
+        assert!(parse_spool_name(PathBuf::from("/s/x-evil.pb")).is_none());
+        assert!(parse_spool_name(PathBuf::from("/s/1-2-logs.pb.tmp")).is_none());
+        assert!(parse_spool_name(PathBuf::from("/s/1-2-logs.pb.rejected")).is_none());
+    }
+
+    #[test]
+    fn only_loopback_hosts_pass() {
+        for ok in [
+            "127.0.0.1:4318",
+            "localhost:4318",
+            "[::1]:4318",
+            "localhost",
+        ] {
+            assert!(is_loopback_host(ok), "{ok}");
+        }
+        for bad in [
+            "evil.example:4318",
+            "192.168.1.5:4318",
+            "127.0.0.1.evil.example",
+        ] {
+            assert!(!is_loopback_host(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn retries_only_what_otlp_allows() {
+        for code in [429, 502, 503, 504] {
+            assert!(is_retryable(StatusCode::from_u16(code).unwrap()));
+        }
+        for code in [400, 401, 413, 415, 500, 501] {
+            assert!(!is_retryable(StatusCode::from_u16(code).unwrap()));
+        }
     }
 }

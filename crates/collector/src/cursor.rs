@@ -74,7 +74,7 @@ pub fn encoded_cost(content: &[u8], per_line_overhead: usize) -> usize {
 }
 
 /// Read complete (newline-terminated) lines from `start` until their encoded
-/// cost reaches `budget` (always at least one line, so a batch overshoots by
+/// cost reaches `budget` or `max_lines` lines are read (always at least one line, so a batch overshoots by
 /// at most one line). A trailing line without a newline is still being
 /// written and is left for the next read. Lines longer than `max_line` are
 /// skipped but still advance the offset.
@@ -82,6 +82,7 @@ pub fn read_lines(
     path: &Path,
     start: u64,
     budget: usize,
+    max_lines: usize,
     max_line: usize,
     per_line_overhead: usize,
 ) -> Result<ReadResult> {
@@ -95,7 +96,7 @@ pub fn read_lines(
     let mut skipped = 0u64;
     let mut buf = Vec::new();
 
-    while used < budget {
+    while used < budget && lines.len() < max_lines {
         buf.clear();
         let n = reader.read_until(b'\n', &mut buf)?;
         if n == 0 || buf.last() != Some(&b'\n') {
@@ -141,7 +142,7 @@ mod tests {
     #[test]
     fn reads_complete_lines_with_offsets() {
         let f = file_with("{\"a\":1}\n{\"b\":2}\n");
-        let r = read_lines(f.path(), 0, 1 << 20, 1 << 20, 0).unwrap();
+        let r = read_lines(f.path(), 0, 1 << 20, usize::MAX, 1 << 20, 0).unwrap();
         assert_eq!(r.lines.len(), 2);
         assert_eq!(r.lines[0].offset, 0);
         assert_eq!(r.lines[1].offset, 8);
@@ -152,7 +153,7 @@ mod tests {
     #[test]
     fn leaves_a_partial_trailing_line_for_later() {
         let f = file_with("one\ntwo-still-writ");
-        let r = read_lines(f.path(), 0, 1 << 20, 1 << 20, 0).unwrap();
+        let r = read_lines(f.path(), 0, 1 << 20, usize::MAX, 1 << 20, 0).unwrap();
         assert_eq!(r.lines.len(), 1);
         assert_eq!(r.next_offset, 4);
     }
@@ -160,7 +161,7 @@ mod tests {
     #[test]
     fn resumes_from_an_offset() {
         let f = file_with("one\ntwo\nthree\n");
-        let r = read_lines(f.path(), 4, 1 << 20, 1 << 20, 0).unwrap();
+        let r = read_lines(f.path(), 4, 1 << 20, usize::MAX, 1 << 20, 0).unwrap();
         let texts: Vec<_> = r.lines.iter().map(|l| l.text.as_str()).collect();
         assert_eq!(texts, ["two", "three"]);
     }
@@ -168,7 +169,7 @@ mod tests {
     #[test]
     fn stops_near_the_budget_but_always_makes_progress() {
         let f = file_with("aaaa\nbbbb\ncccc\n");
-        let r = read_lines(f.path(), 0, 1, 1 << 20, 0).unwrap();
+        let r = read_lines(f.path(), 0, 1, usize::MAX, 1 << 20, 0).unwrap();
         assert_eq!(r.lines.len(), 1);
         assert_eq!(r.next_offset, 5);
     }
@@ -176,7 +177,7 @@ mod tests {
     #[test]
     fn skips_oversized_lines_but_moves_past_them() {
         let f = file_with("small\nthis-line-is-too-long\nok\n");
-        let r = read_lines(f.path(), 0, 1 << 20, 10, 0).unwrap();
+        let r = read_lines(f.path(), 0, 1 << 20, usize::MAX, 10, 0).unwrap();
         let texts: Vec<_> = r.lines.iter().map(|l| l.text.as_str()).collect();
         assert_eq!(texts, ["small", "ok"]);
         assert_eq!(r.skipped, 1);
@@ -187,7 +188,7 @@ mod tests {
     fn budget_counts_escaping_and_overhead() {
         // Each line costs 7 bytes + 2 escaped quotes + 100 overhead = 109.
         let f = file_with("{\"a\":1}\n{\"b\":2}\n{\"c\":3}\n");
-        let r = read_lines(f.path(), 0, 200, 1 << 20, 100).unwrap();
+        let r = read_lines(f.path(), 0, 200, usize::MAX, 1 << 20, 100).unwrap();
         assert_eq!(r.lines.len(), 2);
         assert_eq!(r.cost, 218);
     }

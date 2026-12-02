@@ -34,6 +34,9 @@ pub struct PassOptions {
 /// JSON envelope per event besides the line itself (source, offset, project).
 const EVENT_OVERHEAD: usize = 256;
 
+/// The server refuses batches over 5000 events; keep clear of it.
+pub const MAX_EVENTS_PER_BATCH: usize = 4000;
+
 struct BatchBuilder {
     events: Vec<Event>,
     bytes: usize,
@@ -124,8 +127,15 @@ impl<'a> Collector<'a> {
                 loop {
                     let room = self.cfg.max_batch_bytes.saturating_sub(batch.bytes);
                     let overhead = EVENT_OVERHEAD + file_id.len();
-                    let read =
-                        read_lines(&path, stream.offset, room.max(1), MAX_LINE_BYTES, overhead)?;
+                    let lines_left = MAX_EVENTS_PER_BATCH - batch.events.len();
+                    let read = read_lines(
+                        &path,
+                        stream.offset,
+                        room.max(1),
+                        lines_left,
+                        MAX_LINE_BYTES,
+                        overhead,
+                    )?;
                     if read.next_offset == stream.offset {
                         break;
                     }
@@ -147,7 +157,9 @@ impl<'a> Collector<'a> {
                     }
                     batch.pending.insert(key.clone(), stream.clone());
 
-                    if batch.bytes >= self.cfg.max_batch_bytes {
+                    if batch.bytes >= self.cfg.max_batch_bytes
+                        || batch.events.len() >= MAX_EVENTS_PER_BATCH
+                    {
                         self.flush(&mut batch, state, opts, &mut summary).await?;
                     }
                 }

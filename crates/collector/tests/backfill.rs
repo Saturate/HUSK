@@ -331,3 +331,31 @@ async fn run_ships_new_lines_as_they_are_written() {
     handle.await.unwrap().unwrap();
     assert_eq!(sent_events(&stub).len(), 2);
 }
+
+#[tokio::test]
+async fn caps_events_per_batch_below_the_server_limit() {
+    let (url, stub) = start_stub().await;
+    let mut e = env(&url);
+    e.cfg.max_batch_bytes = 64 << 20;
+    let main = e.claude.join("projects/-Users-me-app/s1.jsonl");
+    let mut text = String::new();
+    for _ in 0..9_000 {
+        text.push_str("{}\n");
+    }
+    append(&main, &text);
+
+    run_pass(&e.cfg).await.unwrap();
+    let sizes: Vec<usize> = stub
+        .lock()
+        .unwrap()
+        .batches
+        .iter()
+        .map(|b| b["events"].as_array().unwrap().len())
+        .collect();
+    assert!(
+        sizes
+            .iter()
+            .all(|n| *n <= husk_collector::collect::MAX_EVENTS_PER_BATCH)
+    );
+    assert_eq!(sizes.iter().sum::<usize>(), 9_000);
+}

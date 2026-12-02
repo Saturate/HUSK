@@ -137,10 +137,26 @@ pub fn load(server_url_override: Option<String>) -> Result<Config> {
         .parse()
         .context("[collector] relay_listen must be host:port")?;
 
+    let host = section.host.unwrap_or_else(system_hostname);
+    // The server refuses longer host names; fail here, not on every batch.
+    if host.is_empty() || host.chars().count() > 256 {
+        bail!("[collector] host must be 1-256 characters");
+    }
+    let max_batch_bytes = section.max_batch_bytes.unwrap_or(DEFAULT_MAX_BATCH_BYTES);
+    // The server caps a request at 16 MB and JSON escaping can double a line.
+    if !(64 * 1024..=8 * 1024 * 1024).contains(&max_batch_bytes) {
+        bail!("[collector] max_batch_bytes must be between 64 KiB and 8 MiB");
+    }
+    if !relay_listen.ip().is_loopback() {
+        tracing::warn!(
+            "OTLP relay listens on {relay_listen}: anyone who can reach it sends data with your API key"
+        );
+    }
+
     Ok(Config {
         server_url: server_url.trim_end_matches('/').to_string(),
         api_key,
-        host: section.host.unwrap_or_else(system_hostname),
+        host,
         husk_home,
         claude_dir,
         sources: section
@@ -152,7 +168,7 @@ pub fn load(server_url_override: Option<String>) -> Result<Config> {
             .iter()
             .map(|p| expand_tilde(p, &home))
             .collect(),
-        max_batch_bytes: section.max_batch_bytes.unwrap_or(DEFAULT_MAX_BATCH_BYTES),
+        max_batch_bytes,
         spool_max_bytes: section.spool_max_bytes.unwrap_or(DEFAULT_SPOOL_MAX_BYTES),
         relay_listen,
     })
