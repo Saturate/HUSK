@@ -331,6 +331,33 @@ export function initDb(path?: string): Database {
 		db.run("ALTER TABLE spans ADD COLUMN linked_trace_id TEXT");
 	}
 
+	// Raw OTel metric data points (lines changed, commits, active time, ...).
+	// dedupe_key makes replayed export batches a no-op.
+	db.run(`
+		CREATE TABLE IF NOT EXISTS otel_metric_points (
+			id TEXT PRIMARY KEY,
+			dedupe_key TEXT NOT NULL UNIQUE,
+			api_key_id TEXT NOT NULL,
+			session_id TEXT,
+			name TEXT NOT NULL,
+			unit TEXT,
+			point_kind TEXT NOT NULL,
+			value REAL,
+			count INTEGER,
+			start_time TEXT,
+			time TEXT NOT NULL,
+			attributes TEXT,
+			resource TEXT,
+			created_at TEXT NOT NULL DEFAULT (datetime('now'))
+		)
+	`);
+	db.run(
+		"CREATE INDEX IF NOT EXISTS idx_otel_metric_points_name_time ON otel_metric_points(name, time)",
+	);
+	db.run(
+		"CREATE INDEX IF NOT EXISTS idx_otel_metric_points_session ON otel_metric_points(session_id) WHERE session_id IS NOT NULL",
+	);
+
 	db.run(`
 		CREATE TABLE IF NOT EXISTS telemetry_metrics (
 			id TEXT PRIMARY KEY,

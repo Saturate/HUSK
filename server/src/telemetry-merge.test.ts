@@ -124,6 +124,22 @@ describe("merge-safe telemetry writes", () => {
 		expect(JSON.parse(spans[0]?.attributes ?? "{}").sources).toEqual(["otel"]);
 	});
 
+	test("missing attributes from a later source keep earlier values", async () => {
+		await telemetry.ensureTrace({ traceId, apiKeyId });
+		const base = {
+			traceId,
+			spanId: toolId,
+			kind: "tool" as const,
+			name: "tool/Bash",
+			startedAt: "2026-12-01T10:00:02.000Z",
+			source: "otel" as const,
+		};
+		await telemetry.upsertSpan({ ...base, attributes: { decision: "accept" } });
+		await telemetry.upsertSpan({ ...base, attributes: { decision: undefined, error: null } });
+		const [span] = await telemetry.getSpansForTrace(traceId);
+		expect(JSON.parse(span?.attributes ?? "{}").decision).toBe("accept");
+	});
+
 	test("an error from any source sticks", async () => {
 		await telemetry.ensureTrace({ traceId, apiKeyId });
 		const tool = {

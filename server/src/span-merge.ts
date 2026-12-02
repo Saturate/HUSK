@@ -70,6 +70,12 @@ function sourcesOf(attrs: Record<string, unknown>): string[] {
 	return Array.isArray(value) ? value.filter((s): s is string => typeof s === "string") : [];
 }
 
+/** A source that lacks a field must not erase what another source recorded. */
+function definedOnly(attrs: Record<string, unknown> | null | undefined): Record<string, unknown> {
+	if (!attrs) return {};
+	return Object.fromEntries(Object.entries(attrs).filter(([, v]) => v !== undefined && v !== null));
+}
+
 export interface MergedSpan {
 	params: CreateSpanParams;
 	status: string;
@@ -80,7 +86,7 @@ export function mergeSpan(existing: SpanRow | null, incoming: UpsertSpanParams):
 	if (!existing) {
 		const { source, status, ...params } = incoming;
 		return {
-			params: { ...params, attributes: { ...(params.attributes ?? {}), sources: [source] } },
+			params: { ...params, attributes: { ...definedOnly(params.attributes), sources: [source] } },
 			status: status ?? "ok",
 		};
 	}
@@ -103,7 +109,7 @@ export function mergeSpan(existing: SpanRow | null, incoming: UpsertSpanParams):
 
 	const currentAttrs = parseAttributes(existing.attributes);
 	const sources = [...new Set([...sourcesOf(currentAttrs), incoming.source])];
-	merged.attributes = { ...currentAttrs, ...(incoming.attributes ?? {}), sources };
+	merged.attributes = { ...currentAttrs, ...definedOnly(incoming.attributes), sources };
 
 	// Any source reporting a failure marks the span failed; "ok" never clears it.
 	const status =

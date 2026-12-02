@@ -6,6 +6,15 @@ import { bearerKeyMiddleware } from "./auth.js";
 import { calculateCost } from "./cost.js";
 import { getDb } from "./db.js";
 import type { AppEnv } from "./env.js";
+import { storeMetricsRequest } from "./otel-metrics.js";
+import { parseJsonLogsRequest, parseJsonMetricsRequest } from "./otlp-json.js";
+import { processLogsRequest } from "./otlp-log-converter.js";
+import {
+	type OtlpLogsRequest,
+	type OtlpMetricsRequest,
+	decodeLogsRequest,
+	decodeMetricsRequest,
+} from "./otlp-protobuf.js";
 import type { SpanKind } from "./telemetry.js";
 import { getTelemetryProviderOrNull } from "./telemetry.js";
 
@@ -295,53 +304,66 @@ otlpReceiver.post("/v1/traces", async (c) => {
 	return c.json({});
 });
 
-// Accept OTLP logs - Claude Code sends structured log events
+// Exporters retry whole batches, so oversized bodies are refused up front
+// rather than half-processed.
+const MAX_OTLP_BODY_BYTES = 16 * 1024 * 1024;
+
+function isProtobuf(contentType: string | undefined): boolean {
+	return (contentType ?? "").toLowerCase().includes("protobuf");
+}
+
+/** Caller's key; with HUSK_OTLP_AUTH=false fall back to the first active key. */
+function resolveApiKeyId(keyId: string | undefined): string {
+	if (keyId) return keyId;
+	const row = getDb()
+		.query<{ id: string }, []>("SELECT id FROM api_keys WHERE is_active = 1 LIMIT 1")
+		.get();
+	return row?.id ?? "otlp-anonymous";
+}
+
+// Claude Code (and Codex) send their events as OTLP logs.
 otlpReceiver.post("/v1/logs", async (c) => {
 	const provider = getTelemetryProviderOrNull();
+	if (!provider) return c.json({}, 503);
 
-	// Try JSON parse
-	const buf = await c.req.arrayBuffer();
-	let body: { resourceLogs?: Array<{ scopeLogs?: Array<{ logRecords?: unknown[] }> }> } | null =
-		null;
+	const buf = new Uint8Array(await c.req.arrayBuffer());
+	if (buf.byteLength > MAX_OTLP_BODY_BYTES) return c.json({ error: "Payload too large" }, 413);
+
+	let request: OtlpLogsRequest | null;
 	try {
-		body = JSON.parse(new TextDecoder().decode(buf));
+		request = isProtobuf(c.req.header("Content-Type"))
+			? decodeLogsRequest(buf)
+			: parseJsonLogsRequest(JSON.parse(new TextDecoder().decode(buf)));
 	} catch {
-		log.debug("OTLP logs: protobuf payload ({size} bytes), skipping", { size: buf.byteLength });
-		return c.json({});
+		request = null;
 	}
+	if (!request) return c.json({ error: "Invalid OTLP logs payload" }, 400);
 
-	if (!body?.resourceLogs?.length || !provider) return c.json({});
-
-	// Extract all log records
-	const records: unknown[] = [];
-	for (const rl of body.resourceLogs) {
-		for (const sl of rl.scopeLogs ?? []) {
-			for (const lr of sl.logRecords ?? []) {
-				records.push(lr);
-			}
-		}
-	}
-
-	// Convert log records to traces/spans
-	const { processLogRecords } = await import("./otlp-log-converter.js");
-	const result = await processLogRecords(
-		records as Parameters<typeof processLogRecords>[0],
-		provider,
-	);
-
-	if (result.spans > 0 || result.traces > 0) {
-		log.info("OTLP logs: {records} records -> {spans} spans, {traces} new traces", {
-			records: records.length,
+	const result = await processLogsRequest(request, provider, resolveApiKeyId(c.get("apiKey")?.id));
+	if (result.spans > 0) {
+		log.info("OTLP logs: {spans} spans across {traces} traces", {
 			spans: result.spans,
 			traces: result.traces,
 		});
 	}
-
 	return c.json({});
 });
 
-// Accept OTLP metrics
 otlpReceiver.post("/v1/metrics", async (c) => {
-	log.info("OTLP metrics received");
+	const buf = new Uint8Array(await c.req.arrayBuffer());
+	if (buf.byteLength > MAX_OTLP_BODY_BYTES) return c.json({ error: "Payload too large" }, 413);
+
+	let request: OtlpMetricsRequest | null;
+	try {
+		request = isProtobuf(c.req.header("Content-Type"))
+			? decodeMetricsRequest(buf)
+			: parseJsonMetricsRequest(JSON.parse(new TextDecoder().decode(buf)));
+	} catch {
+		request = null;
+	}
+	if (!request) return c.json({ error: "Invalid OTLP metrics payload" }, 400);
+
+	const stored = storeMetricsRequest(request, resolveApiKeyId(c.get("apiKey")?.id));
+	log.debug("OTLP metrics: stored {stored} data points", { stored });
 	return c.json({});
 });
