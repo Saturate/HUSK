@@ -1,0 +1,78 @@
+use anyhow::{Context, Result};
+use clap::{Parser, Subcommand};
+
+use husk_collector::collect::{Collector, PassOptions};
+use husk_collector::cursor::State;
+use husk_collector::ship::Shipper;
+use husk_collector::{config, parse_date, sources, status};
+
+#[derive(Parser)]
+#[command(
+    name = "husk-collector",
+    version,
+    about = "Ship AI coding agent session logs to HUSK"
+)]
+struct Cli {
+    /// Override the server URL (default: HUSK_URL, husk.toml, credentials.json)
+    #[arg(long, global = true)]
+    server_url: Option<String>,
+
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Send all existing session logs once, then exit
+    Backfill {
+        /// Only files modified on or after this date (YYYY-MM-DD)
+        #[arg(long)]
+        since: Option<String>,
+        /// Count what would be sent without sending or moving cursors
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Show configuration, server reachability and per-source progress
+    Status,
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_env("HUSK_LOG")
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .with_writer(std::io::stderr)
+        .init();
+
+    let cli = Cli::parse();
+    let cfg = config::load(cli.server_url)?;
+    let shipper = Shipper::new(&cfg.server_url, &cfg.api_key, &cfg.host)?;
+    let srcs = sources::enabled_sources(&cfg);
+
+    match cli.command {
+        Command::Backfill { since, dry_run } => {
+            let since = since
+                .map(|s| parse_date(&s).with_context(|| format!("invalid --since date: {s}")))
+                .transpose()?;
+            let mut state = State::load(&cfg.state_path())?;
+            let mut collector = Collector::new(&cfg, &shipper);
+            let summary = collector
+                .pass(&srcs, &mut state, &PassOptions { since, dry_run })
+                .await?;
+            println!(
+                "{} files ({} with new data), {} lines {}, {} accepted, {} skipped (too large), {} batches",
+                summary.files_seen,
+                summary.files_with_new_data,
+                summary.lines_sent,
+                if dry_run { "would be sent" } else { "sent" },
+                summary.lines_accepted,
+                summary.lines_skipped,
+                summary.batches
+            );
+        }
+        Command::Status => status::print(&cfg, &shipper, &srcs).await?,
+    }
+    Ok(())
+}

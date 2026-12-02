@@ -1,0 +1,289 @@
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use axum::extract::State as AxState;
+use axum::http::StatusCode;
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use serde_json::{Value, json};
+
+use husk_collector::collect::{Collector, PassOptions, Summary};
+use husk_collector::config::Config;
+use husk_collector::cursor::State;
+use husk_collector::ship::Shipper;
+use husk_collector::sources;
+
+#[derive(Default)]
+struct Stub {
+    batches: Vec<Value>,
+    /// Status codes to answer before succeeding.
+    failures: Vec<StatusCode>,
+}
+
+type Shared = Arc<Mutex<Stub>>;
+
+async fn ingest(
+    AxState(stub): AxState<Shared>,
+    Json(body): Json<Value>,
+) -> (StatusCode, Json<Value>) {
+    let mut s = stub.lock().unwrap();
+    if !s.failures.is_empty() {
+        let code = s.failures.remove(0);
+        return (code, Json(json!({ "error": "stub failure" })));
+    }
+    let n = body["events"].as_array().map(|a| a.len()).unwrap_or(0);
+    s.batches.push(body);
+    (
+        StatusCode::OK,
+        Json(json!({ "accepted": n, "duplicates": 0 })),
+    )
+}
+
+async fn start_stub() -> (String, Shared) {
+    let shared: Shared = Arc::default();
+    let app = Router::new()
+        .route("/telemetry/ingest/events", post(ingest))
+        .route("/health", get(|| async { "ok" }))
+        .with_state(shared.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (format!("http://{addr}"), shared)
+}
+
+struct Env {
+    _dir: tempfile::TempDir,
+    claude: PathBuf,
+    cfg: Config,
+}
+
+fn env(server_url: &str) -> Env {
+    let dir = tempfile::tempdir().unwrap();
+    let claude = dir.path().join("claude");
+    fs::create_dir_all(claude.join("projects/-Users-me-app/s1/subagents")).unwrap();
+    let cfg = Config {
+        server_url: server_url.to_string(),
+        api_key: "husk_test".into(),
+        host: "test-host".into(),
+        husk_home: dir.path().join("husk"),
+        claude_dir: claude.clone(),
+        sources: vec!["claude-code".into()],
+        exclude_paths: vec![],
+        max_batch_bytes: 1 << 20,
+    };
+    Env {
+        _dir: dir,
+        claude,
+        cfg,
+    }
+}
+
+fn line(n: u32) -> String {
+    format!(
+        r#"{{"type":"user","sessionId":"s1","cwd":"/nonexistent/app","gitBranch":"main","n":{n}}}"#
+    )
+}
+
+fn append(path: &Path, text: &str) {
+    let mut f = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .unwrap();
+    f.write_all(text.as_bytes()).unwrap();
+}
+
+async fn run_pass(cfg: &Config) -> anyhow::Result<Summary> {
+    let mut shipper = Shipper::new(&cfg.server_url, &cfg.api_key, &cfg.host)?;
+    shipper.base_backoff = Duration::from_millis(10);
+    let mut state = State::load(&cfg.state_path())?;
+    let srcs = sources::enabled_sources(cfg);
+    Collector::new(cfg, &shipper)
+        .pass(
+            &srcs,
+            &mut state,
+            &PassOptions {
+                since: None,
+                dry_run: false,
+            },
+        )
+        .await
+}
+
+fn sent_events(stub: &Shared) -> Vec<Value> {
+    stub.lock()
+        .unwrap()
+        .batches
+        .iter()
+        .flat_map(|b| b["events"].as_array().cloned().unwrap_or_default())
+        .collect()
+}
+
+#[tokio::test]
+async fn ships_each_line_once_and_holds_back_partial_lines() {
+    let (url, stub) = start_stub().await;
+    let e = env(&url);
+    let main = e.claude.join("projects/-Users-me-app/s1.jsonl");
+    let sub = e
+        .claude
+        .join("projects/-Users-me-app/s1/subagents/agent-a.jsonl");
+    append(&main, &format!("{}\n{}\n{{\"partial", line(1), line(2)));
+    append(&sub, &format!("{}\n", line(3)));
+
+    let first = run_pass(&e.cfg).await.unwrap();
+    assert_eq!(first.lines_accepted, 3);
+
+    let events = sent_events(&stub);
+    let files: Vec<_> = events
+        .iter()
+        .map(|e| e["file"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(
+        files,
+        [
+            "projects/-Users-me-app/s1.jsonl",
+            "projects/-Users-me-app/s1.jsonl",
+            "projects/-Users-me-app/s1/subagents/agent-a.jsonl"
+        ]
+    );
+    assert_eq!(events[0]["offset"], 0);
+    assert_eq!(events[1]["offset"], line(1).len() as u64 + 1);
+    assert_eq!(events[0]["source"], "claude-code");
+    assert_eq!(events[0]["project"]["cwd"], "/nonexistent/app");
+    assert_eq!(events[0]["project"]["git_branch"], "main");
+    assert_eq!(stub.lock().unwrap().batches[0]["host"], "test-host");
+
+    // Nothing new: nothing sent.
+    let again = run_pass(&e.cfg).await.unwrap();
+    assert_eq!(again.lines_sent, 0);
+
+    // The writer finishes the partial line: it goes out with its own offset.
+    append(&main, "\":true}\n");
+    run_pass(&e.cfg).await.unwrap();
+    let events = sent_events(&stub);
+    assert_eq!(events.len(), 4);
+    assert_eq!(events[3]["line"], "{\"partial\":true}");
+    assert_eq!(
+        events[3]["offset"],
+        (line(1).len() + line(2).len() + 2) as u64
+    );
+}
+
+#[tokio::test]
+async fn retries_server_errors_without_duplicating() {
+    let (url, stub) = start_stub().await;
+    stub.lock().unwrap().failures = vec![
+        StatusCode::SERVICE_UNAVAILABLE,
+        StatusCode::TOO_MANY_REQUESTS,
+    ];
+    let e = env(&url);
+    append(
+        &e.claude.join("projects/-Users-me-app/s1.jsonl"),
+        &format!("{}\n", line(1)),
+    );
+
+    let summary = run_pass(&e.cfg).await.unwrap();
+    assert_eq!(summary.lines_accepted, 1);
+    assert_eq!(sent_events(&stub).len(), 1);
+}
+
+#[tokio::test]
+async fn a_rejected_batch_leaves_cursors_where_they_were() {
+    let (url, stub) = start_stub().await;
+    stub.lock().unwrap().failures = vec![StatusCode::BAD_REQUEST];
+    let e = env(&url);
+    append(
+        &e.claude.join("projects/-Users-me-app/s1.jsonl"),
+        &format!("{}\n", line(1)),
+    );
+
+    assert!(run_pass(&e.cfg).await.is_err());
+    assert!(State::load(&e.cfg.state_path()).unwrap().streams.is_empty());
+
+    // Fixed server: the same line is sent on the next pass.
+    run_pass(&e.cfg).await.unwrap();
+    assert_eq!(sent_events(&stub).len(), 1);
+}
+
+#[tokio::test]
+async fn splits_large_backlogs_into_size_capped_batches() {
+    let (url, stub) = start_stub().await;
+    let mut e = env(&url);
+    e.cfg.max_batch_bytes = 2_000;
+    let main = e.claude.join("projects/-Users-me-app/s1.jsonl");
+    for n in 0..50 {
+        append(&main, &format!("{}\n", line(n)));
+    }
+
+    run_pass(&e.cfg).await.unwrap();
+    let sizes: Vec<usize> = stub
+        .lock()
+        .unwrap()
+        .batches
+        .iter()
+        .map(|b| serde_json::to_string(b).unwrap().len())
+        .collect();
+    assert!(
+        sizes.len() > 5,
+        "expected several batches, got {}",
+        sizes.len()
+    );
+    // A batch may overshoot the cap by at most one line.
+    for size in &sizes {
+        assert!(
+            *size <= 2_000 + line(0).len() * 2 + 512,
+            "batch of {size} bytes"
+        );
+    }
+    let ns: Vec<_> = sent_events(&stub)
+        .iter()
+        .map(|ev| {
+            serde_json::from_str::<Value>(ev["line"].as_str().unwrap()).unwrap()["n"]
+                .as_u64()
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(ns, (0..50).collect::<Vec<_>>());
+}
+
+#[tokio::test]
+async fn excluded_paths_are_never_sent() {
+    let (url, stub) = start_stub().await;
+    let mut e = env(&url);
+    e.cfg.exclude_paths = vec![e.claude.join("projects/-Users-me-app/s1")];
+    append(
+        &e.claude
+            .join("projects/-Users-me-app/s1/subagents/agent-a.jsonl"),
+        &format!("{}\n", line(1)),
+    );
+    append(
+        &e.claude.join("projects/-Users-me-app/s1.jsonl"),
+        &format!("{}\n", line(2)),
+    );
+
+    run_pass(&e.cfg).await.unwrap();
+    let files: Vec<_> = sent_events(&stub)
+        .iter()
+        .map(|e| e["file"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(files, ["projects/-Users-me-app/s1.jsonl"]);
+}
+
+#[tokio::test]
+async fn a_rewritten_file_becomes_a_new_stream() {
+    let (url, stub) = start_stub().await;
+    let e = env(&url);
+    let main = e.claude.join("projects/-Users-me-app/s1.jsonl");
+    append(&main, &format!("{}\n{}\n", line(1), line(2)));
+    run_pass(&e.cfg).await.unwrap();
+
+    fs::write(&main, format!("{}\n", line(9))).unwrap();
+    run_pass(&e.cfg).await.unwrap();
+
+    let last = sent_events(&stub).pop().unwrap();
+    assert_eq!(last["file"], "projects/-Users-me-app/s1.jsonl#1");
+    assert_eq!(last["offset"], 0);
+}

@@ -1,0 +1,188 @@
+use std::collections::BTreeMap;
+use std::time::SystemTime;
+
+use anyhow::Result;
+
+use crate::config::Config;
+use crate::cursor::{State, StreamState, read_lines};
+use crate::project::ProjectResolver;
+use crate::ship::{Event, Shipper};
+use crate::sources::{FileSource, is_never_collect};
+
+/// JSON escaping can double a transcript line (every `"` becomes `\"`), and
+/// the server caps a request at 16 MB, so one line must stay under ~6 MB to
+/// always fit. Larger lines are counted and skipped.
+pub const MAX_LINE_BYTES: usize = 6 * 1024 * 1024;
+
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Summary {
+    pub files_seen: u64,
+    pub files_with_new_data: u64,
+    pub lines_sent: u64,
+    pub lines_accepted: u64,
+    pub lines_skipped: u64,
+    pub batches: u64,
+}
+
+pub struct PassOptions {
+    /// Skip files not modified since this time.
+    pub since: Option<SystemTime>,
+    /// Read and count, but send nothing and keep cursors unchanged.
+    pub dry_run: bool,
+}
+
+/// JSON envelope per event besides the line itself (source, offset, project).
+const EVENT_OVERHEAD: usize = 256;
+
+struct BatchBuilder {
+    events: Vec<Event>,
+    bytes: usize,
+    /// Cursor positions to commit once this batch is accepted.
+    pending: BTreeMap<String, StreamState>,
+}
+
+impl BatchBuilder {
+    fn new() -> Self {
+        Self {
+            events: Vec::new(),
+            bytes: 0,
+            pending: BTreeMap::new(),
+        }
+    }
+}
+
+pub struct Collector<'a> {
+    cfg: &'a Config,
+    shipper: &'a Shipper,
+    projects: ProjectResolver,
+}
+
+impl<'a> Collector<'a> {
+    pub fn new(cfg: &'a Config, shipper: &'a Shipper) -> Self {
+        Self {
+            cfg,
+            shipper,
+            projects: ProjectResolver::default(),
+        }
+    }
+
+    /// Ship everything new in every file of every source, once.
+    pub async fn pass(
+        &mut self,
+        sources: &[Box<dyn FileSource>],
+        state: &mut State,
+        opts: &PassOptions,
+    ) -> Result<Summary> {
+        let mut summary = Summary::default();
+        let mut batch = BatchBuilder::new();
+
+        for source in sources {
+            for path in source.discover()? {
+                if is_never_collect(&path) || self.cfg.is_excluded(&path) {
+                    continue;
+                }
+                let meta = match std::fs::metadata(&path) {
+                    Ok(m) => m,
+                    Err(_) => continue, // removed between discover and stat
+                };
+                if let (Some(since), Ok(modified)) = (opts.since, meta.modified())
+                    && modified < since
+                {
+                    continue;
+                }
+                summary.files_seen += 1;
+
+                let rel = path
+                    .strip_prefix(source.root())
+                    .unwrap_or(&path)
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                let key = format!("{}:{rel}", source.name());
+                let mut stream = batch
+                    .pending
+                    .get(&key)
+                    .or_else(|| state.streams.get(&key))
+                    .cloned()
+                    .unwrap_or_default();
+
+                let len = meta.len();
+                if len < stream.offset {
+                    tracing::info!("{rel} shrank; treating it as a new stream");
+                    stream.generation += 1;
+                    stream.offset = 0;
+                }
+                if len == stream.offset {
+                    continue;
+                }
+                summary.files_with_new_data += 1;
+                let file_id = if stream.generation == 0 {
+                    rel.clone()
+                } else {
+                    format!("{rel}#{}", stream.generation)
+                };
+
+                loop {
+                    let room = self.cfg.max_batch_bytes.saturating_sub(batch.bytes);
+                    let overhead = EVENT_OVERHEAD + file_id.len();
+                    let read =
+                        read_lines(&path, stream.offset, room.max(1), MAX_LINE_BYTES, overhead)?;
+                    if read.next_offset == stream.offset {
+                        break;
+                    }
+                    stream.offset = read.next_offset;
+                    stream.skipped_lines += read.skipped;
+                    summary.lines_skipped += read.skipped;
+
+                    batch.bytes += read.cost;
+                    for line in read.lines {
+                        let hint = source.hint(&line.text);
+                        let project = self.projects.resolve(hint.cwd.as_deref(), hint.git_branch);
+                        batch.events.push(Event {
+                            source: source.name(),
+                            file: file_id.clone(),
+                            offset: line.offset,
+                            project,
+                            line: line.text,
+                        });
+                    }
+                    batch.pending.insert(key.clone(), stream.clone());
+
+                    if batch.bytes >= self.cfg.max_batch_bytes {
+                        self.flush(&mut batch, state, opts, &mut summary).await?;
+                    }
+                }
+            }
+        }
+        self.flush(&mut batch, state, opts, &mut summary).await?;
+        Ok(summary)
+    }
+
+    async fn flush(
+        &self,
+        batch: &mut BatchBuilder,
+        state: &mut State,
+        opts: &PassOptions,
+        summary: &mut Summary,
+    ) -> Result<()> {
+        if batch.pending.is_empty() {
+            return Ok(());
+        }
+        let events = std::mem::take(&mut batch.events);
+        let pending = std::mem::take(&mut batch.pending);
+        batch.bytes = 0;
+
+        summary.lines_sent += events.len() as u64;
+        if opts.dry_run {
+            return Ok(());
+        }
+        if !events.is_empty() {
+            let result = self.shipper.send(&events).await?;
+            summary.lines_accepted += result.accepted;
+            summary.batches += 1;
+        }
+        // Only now is it safe to move the cursors past these lines.
+        state.streams.extend(pending);
+        state.save(&self.cfg.state_path())?;
+        Ok(())
+    }
+}

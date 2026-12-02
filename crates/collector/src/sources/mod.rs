@@ -1,0 +1,103 @@
+use std::path::{Path, PathBuf};
+
+use anyhow::Result;
+
+pub mod claude_code;
+
+/// What a source can tell about a line without the server's parser.
+#[derive(Debug, Default, PartialEq)]
+pub struct LineHint {
+    pub cwd: Option<String>,
+    pub git_branch: Option<String>,
+}
+
+/// A tool whose session logs are append-only files under one root.
+pub trait FileSource {
+    /// Must match the server's parser registry key.
+    fn name(&self) -> &'static str;
+    fn root(&self) -> &Path;
+    /// Every log file currently on disk, in a stable order.
+    fn discover(&self) -> Result<Vec<PathBuf>>;
+    fn hint(&self, line: &str) -> LineHint;
+}
+
+/// Credentials and lock files are never shipped, whatever the source or
+/// config says.
+pub fn is_never_collect(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+        return true;
+    };
+    let lower = name.to_ascii_lowercase();
+    lower == "auth.json"
+        || lower == "mcp-auth.json"
+        || lower.starts_with("credentials")
+        || lower.ends_with(".lock")
+        || lower.starts_with("models")
+}
+
+pub fn enabled_sources(cfg: &crate::config::Config) -> Vec<Box<dyn FileSource>> {
+    let mut out: Vec<Box<dyn FileSource>> = Vec::new();
+    if cfg.source_enabled("claude-code") {
+        out.push(Box::new(claude_code::ClaudeCode::new(
+            cfg.claude_dir.clone(),
+        )));
+    }
+    out
+}
+
+/// List `dir/*` entries that are directories, sorted. Missing dir → empty.
+pub(crate) fn subdirs(dir: &Path) -> Result<Vec<PathBuf>> {
+    let mut out = Vec::new();
+    let entries = match std::fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(out),
+        Err(e) => return Err(e.into()),
+    };
+    for entry in entries {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            out.push(entry.path());
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
+/// List `dir/*.<ext>` regular files, sorted. Missing dir → empty.
+pub(crate) fn files_with_ext(dir: &Path, ext: &str) -> Result<Vec<PathBuf>> {
+    let mut out = Vec::new();
+    let entries = match std::fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(out),
+        Err(e) => return Err(e.into()),
+    };
+    for entry in entries {
+        let entry = entry?;
+        let path = entry.path();
+        if entry.file_type()?.is_file() && path.extension().is_some_and(|e| e == ext) {
+            out.push(path);
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn never_collects_credentials_and_locks() {
+        for name in [
+            "auth.json",
+            "Credentials.json",
+            "credentials",
+            "mcp-auth.json",
+            "auth.json.lock",
+            "models_cache.json",
+        ] {
+            assert!(is_never_collect(Path::new(name)), "{name}");
+        }
+        assert!(!is_never_collect(Path::new("session.jsonl")));
+    }
+}

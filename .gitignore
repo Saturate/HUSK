@@ -10,3 +10,4 @@ server/ui/dist/
 .mcp.json
 website/.next/
 website/.source/
+target/
