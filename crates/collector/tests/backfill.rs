@@ -10,8 +10,8 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{Value, json};
 
-use husk_collector::collect::{Collector, PassOptions, Summary};
-use husk_collector::config::Config;
+use husk_collector::collect::{Collector, PassOptions, Summary, load_target_state};
+use husk_collector::config::{Config, Target};
 use husk_collector::cursor::State;
 use husk_collector::ship::Shipper;
 use husk_collector::sources;
@@ -65,8 +65,7 @@ fn env(server_url: &str) -> Env {
     let claude = dir.path().join("claude");
     fs::create_dir_all(claude.join("projects/-Users-me-app/s1/subagents")).unwrap();
     let cfg = Config {
-        server_url: server_url.to_string(),
-        api_key: "husk_test".into(),
+        targets: vec![target("default", server_url)],
         host: "test-host".into(),
         husk_home: dir.path().join("husk"),
         claude_dir: claude.clone(),
@@ -80,6 +79,18 @@ fn env(server_url: &str) -> Env {
         _dir: dir,
         claude,
         cfg,
+    }
+}
+
+fn target(name: &str, url: &str) -> Target {
+    Target {
+        name: name.into(),
+        url: url.into(),
+        api_key: "husk_test".into(),
+        exclude_paths: vec![],
+        include_remotes: vec![],
+        exclude_remotes: vec![],
+        relay_otlp: true,
     }
 }
 
@@ -99,11 +110,12 @@ fn append(path: &Path, text: &str) {
 }
 
 async fn run_pass(cfg: &Config) -> anyhow::Result<Summary> {
-    let mut shipper = Shipper::new(&cfg.server_url, &cfg.api_key, &cfg.host)?;
+    let target = &cfg.targets[0];
+    let mut shipper = Shipper::new(&target.url, &target.api_key, &cfg.host)?;
     shipper.base_backoff = Duration::from_millis(10);
-    let mut state = State::load(&cfg.state_path())?;
+    let mut state = load_target_state(cfg, target)?;
     let srcs = sources::enabled_sources(cfg);
-    Collector::new(cfg, &shipper)
+    Collector::new(cfg, target, &shipper)
         .pass(
             &srcs,
             &mut state,
@@ -203,7 +215,8 @@ async fn a_rejected_batch_leaves_cursors_where_they_were() {
     );
 
     assert!(run_pass(&e.cfg).await.is_err());
-    assert!(State::load(&e.cfg.state_path()).unwrap().streams.is_empty());
+    let state_path = e.cfg.targets[0].state_path(&e.cfg.husk_home);
+    assert!(State::load(&state_path).unwrap().streams.is_empty());
 
     // Fixed server: the same line is sent on the next pass.
     run_pass(&e.cfg).await.unwrap();
@@ -300,13 +313,12 @@ async fn run_ships_new_lines_as_they_are_written() {
     let cfg = e.cfg.clone();
     let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
     let handle = tokio::spawn(async move {
-        let shipper = Shipper::new(&cfg.server_url, &cfg.api_key, &cfg.host).unwrap();
         let opts = husk_collector::daemon::RunOptions {
             interval: Duration::from_millis(50),
             relay_addr: None,
             since: None,
         };
-        husk_collector::daemon::run(&cfg, &shipper, opts, async {
+        husk_collector::daemon::run(&cfg, opts, async {
             let _ = stop_rx.await;
         })
         .await
@@ -424,13 +436,12 @@ async fn run_stops_promptly_while_retrying_a_down_server() {
     let cfg = e.cfg.clone();
     let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
     let handle = tokio::spawn(async move {
-        let shipper = Shipper::new(&cfg.server_url, &cfg.api_key, &cfg.host).unwrap();
         let opts = husk_collector::daemon::RunOptions {
             interval: Duration::from_millis(50),
             relay_addr: None,
             since: None,
         };
-        husk_collector::daemon::run(&cfg, &shipper, opts, async {
+        husk_collector::daemon::run(&cfg, opts, async {
             let _ = stop_rx.await;
         })
         .await
@@ -445,4 +456,196 @@ async fn run_stops_promptly_while_retrying_a_down_server() {
         .unwrap()
         .unwrap();
     assert!(started.elapsed() < Duration::from_secs(2));
+}
+
+// --- thick agent: several targets ---
+
+async fn wait_until(mut check: impl FnMut() -> bool) -> bool {
+    for _ in 0..150 {
+        if check() {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    false
+}
+
+fn spawn_run(
+    cfg: Config,
+) -> (
+    tokio::sync::oneshot::Sender<()>,
+    tokio::task::JoinHandle<anyhow::Result<()>>,
+) {
+    let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
+    let handle = tokio::spawn(async move {
+        let opts = husk_collector::daemon::RunOptions {
+            interval: Duration::from_millis(50),
+            relay_addr: None,
+            since: None,
+        };
+        husk_collector::daemon::run(&cfg, opts, async {
+            let _ = stop_rx.await;
+        })
+        .await
+    });
+    (stop_tx, handle)
+}
+
+#[tokio::test]
+async fn a_target_that_is_down_does_not_hold_back_the_others() {
+    let (local_url, local) = start_stub().await;
+    let (team_url, team) = start_stub().await;
+    team.lock().unwrap().failures = vec![StatusCode::SERVICE_UNAVAILABLE; 10_000];
+    let mut e = env(&local_url);
+    e.cfg.targets = vec![target("local", &local_url), target("team", &team_url)];
+    let main = e.claude.join("projects/-Users-me-app/s1.jsonl");
+    append(&main, &format!("{}\n{}\n", line(1), line(2)));
+
+    let (stop, handle) = spawn_run(e.cfg.clone());
+    assert!(
+        wait_until(|| sent_events(&local).len() == 2).await,
+        "local got nothing"
+    );
+    assert!(sent_events(&team).is_empty());
+
+    // The team server comes back: it catches up on its own cursor.
+    team.lock().unwrap().failures.clear();
+    assert!(
+        wait_until(|| sent_events(&team).len() == 2).await,
+        "team did not catch up"
+    );
+    stop.send(()).unwrap();
+    handle.await.unwrap().unwrap();
+    assert_eq!(sent_events(&local).len(), 2, "local got duplicates");
+}
+
+fn git_repo(dir: &Path, remote: &str) {
+    fs::create_dir_all(dir).unwrap();
+    let git = |args: &[&str]| {
+        let ok = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .output()
+            .unwrap()
+            .status
+            .success();
+        assert!(ok, "git {args:?}");
+    };
+    git(&["init", "-q"]);
+    git(&["remote", "add", "origin", remote]);
+}
+
+#[tokio::test]
+async fn a_filtered_target_only_gets_matching_repositories() {
+    let (local_url, local) = start_stub().await;
+    let (team_url, team) = start_stub().await;
+    let mut e = env(&local_url);
+    let repos = e.cfg.husk_home.parent().unwrap().join("repos");
+    let work = repos.join("work");
+    let private = repos.join("private");
+    git_repo(&work, "git@github.com:acme/app.git");
+    git_repo(&private, "git@github.com:me/notes.git");
+    let mut team_target = target("team", &team_url);
+    team_target.include_remotes = vec!["acme/*".into()];
+    e.cfg.targets = vec![target("local", &local_url), team_target];
+
+    let line_in = |cwd: &Path, n: u32| {
+        format!(
+            r#"{{"type":"user","sessionId":"s{n}","cwd":"{}","n":{n}}}"#,
+            cwd.display()
+        )
+    };
+    append(
+        &e.claude.join("projects/-Users-me-app/s1.jsonl"),
+        &format!(
+            "{}\n{}\n{}\n",
+            line_in(&work, 1),
+            line_in(&private, 2),
+            line(3)
+        ),
+    );
+
+    let summaries = {
+        let mut out = Vec::new();
+        for t in &e.cfg.targets {
+            let shipper = Shipper::new(&t.url, &t.api_key, &e.cfg.host).unwrap();
+            let mut state = load_target_state(&e.cfg, t).unwrap();
+            let srcs = sources::enabled_sources(&e.cfg);
+            out.push(
+                Collector::new(&e.cfg, t, &shipper)
+                    .pass(
+                        &srcs,
+                        &mut state,
+                        &PassOptions {
+                            since: None,
+                            dry_run: false,
+                        },
+                    )
+                    .await
+                    .unwrap(),
+            );
+        }
+        out
+    };
+
+    let ns = |stub: &Shared| -> Vec<u64> {
+        sent_events(stub)
+            .iter()
+            .map(|ev| {
+                serde_json::from_str::<Value>(ev["line"].as_str().unwrap()).unwrap()["n"]
+                    .as_u64()
+                    .unwrap()
+            })
+            .collect()
+    };
+    assert_eq!(ns(&local), [1, 2, 3]);
+    // Only the acme repository; the private repo and the line with no repo stay local.
+    assert_eq!(ns(&team), [1]);
+    assert_eq!(summaries[1].lines_filtered, 2);
+    assert_eq!(sent_events(&team)[0]["project"]["git_remote"], "acme/app");
+
+    // Filtered lines are not retried on the next pass.
+    let t = &e.cfg.targets[1];
+    let shipper = Shipper::new(&t.url, &t.api_key, &e.cfg.host).unwrap();
+    let mut state = load_target_state(&e.cfg, t).unwrap();
+    let again = Collector::new(&e.cfg, t, &shipper)
+        .pass(
+            &sources::enabled_sources(&e.cfg),
+            &mut state,
+            &PassOptions {
+                since: None,
+                dry_run: false,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(again.lines_sent + again.lines_filtered, 0);
+}
+
+#[tokio::test]
+async fn single_target_cursors_move_to_the_default_target() {
+    let (url, stub) = start_stub().await;
+    let e = env(&url);
+    let main = e.claude.join("projects/-Users-me-app/s1.jsonl");
+    append(&main, &format!("{}\n", line(1)));
+    // What an earlier single-target collector left behind.
+    let legacy = e.cfg.husk_home.join("collector-state.json");
+    fs::create_dir_all(&e.cfg.husk_home).unwrap();
+    fs::write(
+        &legacy,
+        format!(
+            r#"{{"streams":{{"claude-code:projects/-Users-me-app/s1.jsonl":{{"offset":{}}}}}}}"#,
+            line(1).len() + 1
+        ),
+    )
+    .unwrap();
+
+    run_pass(&e.cfg).await.unwrap();
+    assert!(
+        sent_events(&stub).is_empty(),
+        "already-shipped line was resent"
+    );
+    assert!(!legacy.exists());
+    assert!(e.cfg.targets[0].state_path(&e.cfg.husk_home).exists());
 }

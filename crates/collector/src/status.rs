@@ -1,6 +1,7 @@
 use anyhow::Result;
 
-use crate::config::Config;
+use crate::collect::load_target_state;
+use crate::config::{Config, Target};
 use crate::cursor::State;
 use crate::ship::Shipper;
 use crate::sources::{FileSource, is_never_collect};
@@ -15,13 +16,18 @@ pub struct SourceStatus {
     pub skipped_lines: u64,
 }
 
-pub fn source_status(source: &dyn FileSource, cfg: &Config, state: &State) -> Result<SourceStatus> {
+pub fn source_status(
+    source: &dyn FileSource,
+    cfg: &Config,
+    target: &Target,
+    state: &State,
+) -> Result<SourceStatus> {
     let mut st = SourceStatus {
         name: source.name(),
         ..Default::default()
     };
     for path in source.discover()? {
-        if is_never_collect(&path) || cfg.is_excluded(&path) {
+        if is_never_collect(&path) || cfg.is_excluded(&path) || !target.accepts_path(&path) {
             continue;
         }
         let Ok(meta) = std::fs::metadata(&path) else {
@@ -56,35 +62,49 @@ fn human(bytes: u64) -> String {
     format!("{v:.1} {}", UNITS[unit])
 }
 
-pub async fn print(cfg: &Config, shipper: &Shipper, sources: &[Box<dyn FileSource>]) -> Result<()> {
-    let state = State::load(&cfg.state_path())?;
-    println!(
-        "server   {}  ({})",
-        cfg.server_url,
-        if shipper.healthy().await {
+pub async fn print(cfg: &Config, sources: &[Box<dyn FileSource>]) -> Result<()> {
+    println!("host     {}", cfg.host);
+    println!("home     {}", cfg.husk_home.display());
+    for target in &cfg.targets {
+        let shipper = Shipper::new(&target.url, &target.api_key, &cfg.host)?;
+        let state = load_target_state(cfg, target)?;
+        let reachable = if shipper.healthy().await {
             "reachable"
         } else {
             "UNREACHABLE"
+        };
+        println!();
+        println!("target   {}  {}  ({reachable})", target.name, target.url);
+        if !target.include_remotes.is_empty() {
+            println!("only     {}", target.include_remotes.join(", "));
         }
-    );
-    println!("host     {}", cfg.host);
-    println!("state    {}", cfg.state_path().display());
-    println!();
-    println!(
-        "{:<12} {:>7} {:>10} {:>10} {:>8} {:>8}",
-        "source", "files", "on disk", "shipped", "pending", "skipped"
-    );
-    for source in sources {
-        let s = source_status(source.as_ref(), cfg, &state)?;
+        if !target.exclude_remotes.is_empty() {
+            println!("never    {}", target.exclude_remotes.join(", "));
+        }
+        println!(
+            "otel     {}",
+            if target.relay_otlp {
+                "relayed"
+            } else {
+                "not relayed"
+            }
+        );
         println!(
             "{:<12} {:>7} {:>10} {:>10} {:>8} {:>8}",
-            s.name,
-            s.files,
-            human(s.bytes_total),
-            human(s.bytes_shipped),
-            s.files_pending,
-            s.skipped_lines
+            "source", "files", "on disk", "read", "pending", "skipped"
         );
+        for source in sources {
+            let s = source_status(source.as_ref(), cfg, target, &state)?;
+            println!(
+                "{:<12} {:>7} {:>10} {:>10} {:>8} {:>8}",
+                s.name,
+                s.files,
+                human(s.bytes_total),
+                human(s.bytes_shipped),
+                s.files_pending,
+                s.skipped_lines
+            );
+        }
     }
     Ok(())
 }

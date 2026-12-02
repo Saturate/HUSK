@@ -3,7 +3,7 @@ use std::time::SystemTime;
 
 use anyhow::Result;
 
-use crate::config::Config;
+use crate::config::{Config, DEFAULT_TARGET, Target};
 use crate::cursor::{State, StreamState, read_lines};
 use crate::project::ProjectResolver;
 use crate::ship::{Event, Shipper};
@@ -21,6 +21,8 @@ pub struct Summary {
     pub lines_sent: u64,
     pub lines_accepted: u64,
     pub lines_skipped: u64,
+    /// Lines this target's repository filters left out (not sent, cursor moved on).
+    pub lines_filtered: u64,
     pub batches: u64,
 }
 
@@ -61,14 +63,16 @@ impl BatchBuilder {
 
 pub struct Collector<'a> {
     cfg: &'a Config,
+    target: &'a Target,
     shipper: &'a Shipper,
     projects: ProjectResolver,
 }
 
 impl<'a> Collector<'a> {
-    pub fn new(cfg: &'a Config, shipper: &'a Shipper) -> Self {
+    pub fn new(cfg: &'a Config, target: &'a Target, shipper: &'a Shipper) -> Self {
         Self {
             cfg,
+            target,
             shipper,
             projects: ProjectResolver::default(),
         }
@@ -86,7 +90,10 @@ impl<'a> Collector<'a> {
 
         for source in sources {
             for path in source.discover()? {
-                if is_never_collect(&path) || self.cfg.is_excluded(&path) {
+                if is_never_collect(&path)
+                    || self.cfg.is_excluded(&path)
+                    || !self.target.accepts_path(&path)
+                {
                     continue;
                 }
                 let meta = match std::fs::metadata(&path) {
@@ -149,6 +156,10 @@ impl<'a> Collector<'a> {
                     for line in read.lines {
                         let hint = source.hint(&line.text);
                         let project = self.projects.resolve(hint.cwd.as_deref(), hint.git_branch);
+                        if !self.target.accepts_project(project.as_ref()) {
+                            summary.lines_filtered += 1;
+                            continue;
+                        }
                         let event = Event {
                             source: source.name(),
                             file: file_id.clone(),
@@ -214,7 +225,26 @@ impl<'a> Collector<'a> {
         }
         // Only now is it safe to move the cursors past these lines.
         state.streams.extend(pending);
-        state.save(&self.cfg.state_path())?;
+        state.save(&self.target.state_path(&self.cfg.husk_home))?;
         Ok(())
     }
+}
+
+/// Cursors for one target. The single-target layout kept them in
+/// `collector-state.json`; the default target takes that file over once.
+pub fn load_target_state(cfg: &Config, target: &Target) -> Result<State> {
+    let path = target.state_path(&cfg.husk_home);
+    let legacy = cfg.husk_home.join("collector-state.json");
+    if target.name == DEFAULT_TARGET && !path.exists() && legacy.exists() {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::rename(&legacy, &path)?;
+        tracing::info!(
+            "moved cursors from {} to {}",
+            legacy.display(),
+            path.display()
+        );
+    }
+    State::load(&path)
 }

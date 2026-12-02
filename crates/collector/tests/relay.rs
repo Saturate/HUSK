@@ -7,7 +7,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::post;
 
-use husk_collector::relay::{Relay, RelayConfig};
+use husk_collector::relay::{Relay, RelayConfig, RelayTarget};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
@@ -80,6 +80,7 @@ async fn serve(router: Router) -> String {
 
 struct Setup {
     dir: tempfile::TempDir,
+    upstream_url: String,
     relay: Arc<Relay>,
     relay_url: String,
     upstream: Shared,
@@ -99,15 +100,19 @@ async fn setup(spool_max_bytes: u64) -> Setup {
     .await;
     let dir = tempfile::tempdir().unwrap();
     let relay = Relay::new(RelayConfig {
-        upstream: upstream_url,
-        api_key: "husk_relaykey".into(),
-        spool_dir: dir.path().join("spool"),
+        targets: vec![RelayTarget {
+            name: "default".into(),
+            upstream: upstream_url.clone(),
+            api_key: "husk_relaykey".into(),
+            spool_dir: dir.path().join("spool"),
+        }],
         spool_max_bytes,
     })
     .unwrap();
     let relay_url = serve(relay.router()).await;
     Setup {
         dir,
+        upstream_url,
         relay,
         relay_url,
         upstream,
@@ -314,4 +319,44 @@ async fn spooled_requests_are_private_to_the_user() {
         .path();
     let mode = std::fs::metadata(file).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o600);
+}
+
+#[tokio::test]
+async fn fans_out_to_every_target_and_a_down_one_does_not_block() {
+    let up_a = setup(1 << 20).await;
+    let up_b = setup(1 << 20).await;
+    // Reuse the two fixtures' upstreams behind one relay.
+    let dir = tempfile::tempdir().unwrap();
+    let relay = Relay::new(RelayConfig {
+        targets: vec![
+            RelayTarget {
+                name: "local".into(),
+                upstream: up_a.upstream_url.clone(),
+                api_key: "husk_a".into(),
+                spool_dir: dir.path().join("a"),
+            },
+            RelayTarget {
+                name: "team".into(),
+                upstream: up_b.upstream_url.clone(),
+                api_key: "husk_b".into(),
+                spool_dir: dir.path().join("b"),
+            },
+        ],
+        spool_max_bytes: 1 << 20,
+    })
+    .unwrap();
+    let url = serve(relay.router()).await;
+    set_mode(&up_b, Mode::Down);
+
+    assert_eq!(export(&url, "logs", b"x").await, StatusCode::OK);
+    assert_eq!(relay.spooled(), 2);
+    assert_eq!(relay.drain().await.unwrap(), 1);
+    assert_eq!(received(&up_a).len(), 1);
+    assert_eq!(received(&up_a)[0].1, "Bearer husk_a");
+    assert_eq!(relay.spooled(), 1);
+
+    set_mode(&up_b, Mode::Up);
+    assert_eq!(relay.drain().await.unwrap(), 1);
+    assert_eq!(received(&up_b)[0].1, "Bearer husk_b");
+    assert_eq!(received(&up_a).len(), 1);
 }

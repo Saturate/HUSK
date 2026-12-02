@@ -49,6 +49,38 @@ scripts/husk-local.sh down
 
 `status` counts every transcript on disk, including the ones `--since` skips, so "pending" stays high after a limited backfill.
 
+## Also send to a team server
+
+The collector can ship to more than one server: the local one keeps everything, and a team server gets only what you allow. Each target has its own cursors, key and OTel spool, so one being down never holds back the other.
+
+Replace the generated `~/.husk/local/husk.toml` `[collector]` settings with targets:
+
+```toml
+[collector]
+relay_listen = "127.0.0.1:4318"
+
+[[collector.targets]]
+name = "default"
+url = "http://127.0.0.1:3210"
+
+[[collector.targets]]
+name = "team"
+url = "https://husk.example.com"
+include_remotes = ["acme/*"]          # only these repositories
+exclude_remotes = ["acme/private-*"]
+exclude_paths = ["~/code/scratch"]
+```
+
+and add the team key to `~/.husk/local/credentials.json` (keys never go in `husk.toml`):
+
+```json
+{ "url": "http://127.0.0.1:3210", "apiKey": "husk_...", "targets": { "team": { "apiKey": "husk_..." } } }
+```
+
+Filters match the git remote resolved from each session's working directory (`owner/repo`, `*` matches anything). Sessions outside a git repository only go to targets without `include_remotes`. OTel exports carry no repository, so a target with `include_remotes` doesn't get them unless you set `relay_otlp = true`.
+
+Restart the collector (`down`, then `up`) after changing targets. `status` shows each target with its filters.
+
 ## Settings
 
 | Variable | Default | |

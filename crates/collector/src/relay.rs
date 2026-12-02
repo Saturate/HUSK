@@ -24,10 +24,18 @@ use tokio::sync::{Mutex, Notify};
 pub const MAX_BODY_BYTES: usize = 4 * 1024 * 1024;
 const SIGNALS: [&str; 3] = ["logs", "metrics", "traces"];
 
-pub struct RelayConfig {
+/// One server the relay forwards to. A thick install can relay to several.
+#[derive(Clone)]
+pub struct RelayTarget {
+    pub name: String,
     pub upstream: String,
     pub api_key: String,
     pub spool_dir: PathBuf,
+}
+
+pub struct RelayConfig {
+    pub targets: Vec<RelayTarget>,
+    /// Per target.
     pub spool_max_bytes: u64,
 }
 
@@ -100,17 +108,19 @@ fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
 
 impl Relay {
     pub fn new(cfg: RelayConfig) -> Result<Arc<Self>> {
-        std::fs::create_dir_all(&cfg.spool_dir)
-            .with_context(|| format!("creating {}", cfg.spool_dir.display()))?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&cfg.spool_dir, std::fs::Permissions::from_mode(0o700))?;
-        }
-        // A crash between write and rename leaves a .tmp that is never replayed.
-        for entry in std::fs::read_dir(&cfg.spool_dir)?.flatten() {
-            if entry.path().extension().is_some_and(|e| e == "tmp") {
-                let _ = std::fs::remove_file(entry.path());
+        for target in &cfg.targets {
+            let dir = &target.spool_dir;
+            std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+            }
+            // A crash between write and rename leaves a .tmp that is never replayed.
+            for entry in std::fs::read_dir(dir)?.flatten() {
+                if entry.path().extension().is_some_and(|e| e == "tmp") {
+                    let _ = std::fs::remove_file(entry.path());
+                }
             }
         }
         let client = reqwest::Client::builder()
@@ -134,11 +144,18 @@ impl Relay {
             .with_state(self.clone())
     }
 
-    async fn forward(&self, signal: &str, content_type: &str, gzip: bool, body: Bytes) -> Forward {
+    async fn forward(
+        &self,
+        target: &RelayTarget,
+        signal: &str,
+        content_type: &str,
+        gzip: bool,
+        body: Bytes,
+    ) -> Forward {
         let mut req = self
             .client
-            .post(format!("{}/v1/{signal}", self.cfg.upstream))
-            .bearer_auth(&self.cfg.api_key)
+            .post(format!("{}/v1/{signal}", target.upstream))
+            .bearer_auth(&target.api_key)
             .header("Content-Type", content_type)
             .body(body);
         if gzip {
@@ -152,8 +169,8 @@ impl Relay {
         }
     }
 
-    fn spool_paths(&self) -> Result<Vec<PathBuf>> {
-        let mut paths: Vec<PathBuf> = std::fs::read_dir(&self.cfg.spool_dir)?
+    fn spool_paths(&self, target: &RelayTarget) -> Result<Vec<PathBuf>> {
+        let mut paths: Vec<PathBuf> = std::fs::read_dir(&target.spool_dir)?
             .filter_map(|e| e.ok().map(|e| e.path()))
             .filter(|p| p.extension().is_none_or(|e| e != "tmp"))
             .collect();
@@ -164,30 +181,48 @@ impl Relay {
     }
 
     /// Spooled requests waiting to be forwarded, oldest first.
-    fn spool_entries(&self) -> Result<Vec<Spooled>> {
+    fn spool_entries(&self, target: &RelayTarget) -> Result<Vec<Spooled>> {
         Ok(self
-            .spool_paths()?
+            .spool_paths(target)?
             .into_iter()
             .filter_map(parse_spool_name)
             .collect())
     }
 
-    /// Requests the server refused, kept aside for inspection.
+    /// Requests the servers refused, kept aside for inspection (all targets).
     pub fn rejected(&self) -> usize {
-        self.spool_paths()
-            .map(|p| {
-                p.iter()
-                    .filter(|p| p.extension().is_some_and(|e| e == "rejected"))
-                    .count()
+        self.cfg
+            .targets
+            .iter()
+            .map(|t| {
+                self.spool_paths(t)
+                    .map(|p| {
+                        p.iter()
+                            .filter(|p| p.extension().is_some_and(|e| e == "rejected"))
+                            .count()
+                    })
+                    .unwrap_or(0)
             })
-            .unwrap_or(0)
+            .sum()
     }
 
+    /// Requests waiting to be forwarded (all targets).
     pub fn spooled(&self) -> usize {
-        self.spool_entries().map(|f| f.len()).unwrap_or(0)
+        self.cfg
+            .targets
+            .iter()
+            .map(|t| self.spool_entries(t).map(|f| f.len()).unwrap_or(0))
+            .sum()
     }
 
-    fn spool(&self, signal: &str, content_type: &str, gzip: bool, body: &[u8]) -> Result<()> {
+    fn spool(
+        &self,
+        target: &RelayTarget,
+        signal: &str,
+        content_type: &str,
+        gzip: bool,
+        body: &[u8],
+    ) -> Result<()> {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
@@ -200,17 +235,17 @@ impl Relay {
         };
         let gz = if gzip { ".gz" } else { "" };
         let name = format!("{nanos:024}-{seq:08}-{signal}.{ext}{gz}");
-        let tmp = self.cfg.spool_dir.join(format!("{name}.tmp"));
+        let tmp = target.spool_dir.join(format!("{name}.tmp"));
         write_private(&tmp, body)?;
-        std::fs::rename(&tmp, self.cfg.spool_dir.join(name))?;
-        self.enforce_cap()
+        std::fs::rename(&tmp, target.spool_dir.join(name))?;
+        self.enforce_cap(target)
     }
 
     /// Drop the oldest files (pending or rejected) beyond the size cap; a
     /// long outage must not fill the disk.
-    fn enforce_cap(&self) -> Result<()> {
+    fn enforce_cap(&self, target: &RelayTarget) -> Result<()> {
         let sizes: Vec<(PathBuf, u64)> = self
-            .spool_paths()?
+            .spool_paths(target)?
             .into_iter()
             .map(|p| {
                 let len = std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
@@ -236,8 +271,20 @@ impl Relay {
     pub async fn drain(&self) -> Result<usize> {
         let _guard = self.drain_lock.lock().await;
         let mut sent = 0;
+        for target in &self.cfg.targets {
+            // One target being down doesn't hold back the others.
+            match self.drain_target(target).await {
+                Ok(n) => sent += n,
+                Err(e) => tracing::warn!("OTLP drain for {} failed: {e:#}", target.name),
+            }
+        }
+        Ok(sent)
+    }
+
+    async fn drain_target(&self, target: &RelayTarget) -> Result<usize> {
+        let mut sent = 0;
         let mut blocked: Vec<String> = Vec::new();
-        for entry in self.spool_entries()? {
+        for entry in self.spool_entries(target)? {
             if blocked.contains(&entry.signal) {
                 continue;
             }
@@ -251,7 +298,7 @@ impl Relay {
                 }
             };
             match self
-                .forward(&entry.signal, entry.content_type, entry.gzip, body)
+                .forward(target, &entry.signal, entry.content_type, entry.gzip, body)
                 .await
             {
                 Forward::Accepted => {
@@ -281,17 +328,21 @@ impl Relay {
     }
 
     fn accept(&self, signal: &str, content_type: &str, gzip: bool, body: &[u8]) -> Response {
-        match self.spool(signal, content_type, gzip, body) {
-            Ok(()) => {
-                self.wake.notify_one();
-                (StatusCode::OK, "{}").into_response()
-            }
-            Err(e) => {
-                tracing::error!("could not spool OTLP request: {e:#}");
-                // Let the exporter retry rather than lose the data silently.
-                StatusCode::SERVICE_UNAVAILABLE.into_response()
+        let mut failed = false;
+        for target in &self.cfg.targets {
+            if let Err(e) = self.spool(target, signal, content_type, gzip, body) {
+                tracing::error!("could not spool OTLP request for {}: {e:#}", target.name);
+                failed = true;
             }
         }
+        self.wake.notify_one();
+        if failed {
+            // Let the exporter retry rather than lose the data silently. A
+            // target that did spool may then get it twice; OTel log spans are
+            // keyed deterministically on the server, so that's harmless.
+            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        }
+        (StatusCode::OK, "{}").into_response()
     }
 
     /// Forward spooled requests whenever one arrives, and every `interval`

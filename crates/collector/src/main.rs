@@ -1,8 +1,7 @@
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 
-use husk_collector::collect::{Collector, PassOptions};
-use husk_collector::cursor::State;
+use husk_collector::collect::{Collector, PassOptions, load_target_state};
 use husk_collector::ship::Shipper;
 use husk_collector::{config, daemon, parse_date, sources, status};
 
@@ -60,7 +59,6 @@ async fn main() -> Result<()> {
 
     let cli = Cli::parse();
     let cfg = config::load(cli.server_url)?;
-    let shipper = Shipper::new(&cfg.server_url, &cfg.api_key, &cfg.host)?;
     let srcs = sources::enabled_sources(&cfg);
 
     match cli.command {
@@ -68,21 +66,27 @@ async fn main() -> Result<()> {
             let since = since
                 .map(|s| parse_date(&s).with_context(|| format!("invalid --since date: {s}")))
                 .transpose()?;
-            let mut state = State::load(&cfg.state_path())?;
-            let mut collector = Collector::new(&cfg, &shipper);
-            let summary = collector
-                .pass(&srcs, &mut state, &PassOptions { since, dry_run })
-                .await?;
-            println!(
-                "{} files ({} with new data), {} lines {}, {} accepted, {} skipped (too large), {} batches",
-                summary.files_seen,
-                summary.files_with_new_data,
-                summary.lines_sent,
-                if dry_run { "would be sent" } else { "sent" },
-                summary.lines_accepted,
-                summary.lines_skipped,
-                summary.batches
-            );
+            for target in &cfg.targets {
+                let shipper = Shipper::new(&target.url, &target.api_key, &cfg.host)?;
+                let mut state = load_target_state(&cfg, target)?;
+                let mut collector = Collector::new(&cfg, target, &shipper);
+                let summary = collector
+                    .pass(&srcs, &mut state, &PassOptions { since, dry_run })
+                    .await
+                    .with_context(|| format!("target {}", target.name))?;
+                println!(
+                    "{}: {} files ({} with new data), {} lines {}, {} accepted, {} filtered, {} skipped (too large), {} batches",
+                    target.name,
+                    summary.files_seen,
+                    summary.files_with_new_data,
+                    summary.lines_sent,
+                    if dry_run { "would be sent" } else { "sent" },
+                    summary.lines_accepted,
+                    summary.lines_filtered,
+                    summary.lines_skipped,
+                    summary.batches
+                );
+            }
         }
         Command::Run {
             interval,
@@ -97,9 +101,9 @@ async fn main() -> Result<()> {
                 relay_addr: (!no_relay).then_some(cfg.relay_listen),
                 since,
             };
-            daemon::run(&cfg, &shipper, opts, shutdown_signal()).await?;
+            daemon::run(&cfg, opts, shutdown_signal()).await?;
         }
-        Command::Status => status::print(&cfg, &shipper, &srcs).await?,
+        Command::Status => status::print(&cfg, &srcs).await?,
     }
     Ok(())
 }

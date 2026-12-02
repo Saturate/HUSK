@@ -3,11 +3,11 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
+use tokio::sync::watch;
 
-use crate::collect::{Collector, PassOptions};
-use crate::config::Config;
-use crate::cursor::State;
-use crate::relay::{Relay, RelayConfig};
+use crate::collect::{Collector, PassOptions, load_target_state};
+use crate::config::{Config, Target};
+use crate::relay::{Relay, RelayConfig, RelayTarget};
 use crate::ship::Shipper;
 use crate::sources;
 
@@ -22,85 +22,113 @@ pub struct RunOptions {
     pub since: Option<std::time::SystemTime>,
 }
 
-/// Rescan and ship session logs every `interval`, and serve the OTLP relay,
-/// until `shutdown` resolves. Server outages are logged and retried; they
-/// never stop the loop.
-pub async fn run(
-    cfg: &Config,
-    shipper: &Shipper,
-    opts: RunOptions,
-    shutdown: impl Future<Output = ()>,
-) -> Result<()> {
+/// Ship session logs to every target and serve the OTLP relay until
+/// `shutdown` resolves. Each target runs on its own, so one that is down or
+/// slow never holds back the others; outages are logged and retried.
+pub async fn run(cfg: &Config, opts: RunOptions, shutdown: impl Future<Output = ()>) -> Result<()> {
     let relay = Relay::new(RelayConfig {
-        upstream: cfg.server_url.clone(),
-        api_key: cfg.api_key.clone(),
-        spool_dir: cfg.husk_home.join("otlp-spool"),
+        targets: cfg
+            .targets
+            .iter()
+            .filter(|t| t.relay_otlp)
+            .map(|t| RelayTarget {
+                name: t.name.clone(),
+                upstream: t.url.clone(),
+                api_key: t.api_key.clone(),
+                spool_dir: t.spool_dir(&cfg.husk_home),
+            })
+            .collect(),
         spool_max_bytes: cfg.spool_max_bytes,
     })?;
 
-    let mut relay_tasks = match opts.relay_addr {
+    let mut background = match opts.relay_addr {
         Some(addr) => {
             let listener = tokio::net::TcpListener::bind(addr)
                 .await
                 .with_context(|| format!("binding OTLP relay on {addr}"))?;
             tracing::info!("OTLP relay listening on http://{addr}");
             let router = relay.router();
-            let server = tokio::spawn(async move {
+            vec![tokio::spawn(async move {
                 if let Err(e) = axum::serve(listener, router).await {
                     tracing::error!("OTLP relay stopped: {e}");
                 }
-            });
-            vec![server]
+            })]
         }
         None => vec![],
     };
     // Also with --no-relay: requests spooled on an earlier run still go out.
-    relay_tasks.push(tokio::spawn(
+    background.push(tokio::spawn(
         relay.clone().run_drain(Duration::from_secs(5)),
     ));
 
+    let (stop_tx, stop_rx) = watch::channel(false);
+    let mut workers = Vec::new();
+    for target in cfg.targets.clone() {
+        let cfg = cfg.clone();
+        let stop = stop_rx.clone();
+        let (interval, since) = (opts.interval, opts.since);
+        workers.push(tokio::spawn(async move {
+            if let Err(e) = run_target(&cfg, &target, interval, since, stop).await {
+                tracing::error!("target {} stopped: {e:#}", target.name);
+            }
+        }));
+    }
+
+    shutdown.await;
+    let _ = stop_tx.send(true);
+    for worker in workers {
+        let _ = worker.await;
+    }
+    for task in background {
+        task.abort();
+    }
+    Ok(())
+}
+
+async fn run_target(
+    cfg: &Config,
+    target: &Target,
+    interval: Duration,
+    since: Option<std::time::SystemTime>,
+    mut stop: watch::Receiver<bool>,
+) -> Result<()> {
+    let shipper = Shipper::new(&target.url, &target.api_key, &cfg.host)?;
     let srcs = sources::enabled_sources(cfg);
-    let mut collector = Collector::new(cfg, shipper);
-    let mut state = State::load(&cfg.state_path())?;
+    let mut collector = Collector::new(cfg, target, &shipper);
+    let mut state = load_target_state(cfg, target)?;
     let pass_opts = PassOptions {
-        since: opts.since,
+        since,
         dry_run: false,
     };
 
-    tokio::pin!(shutdown);
-    let mut ticker = tokio::time::interval(opts.interval);
+    let mut ticker = tokio::time::interval(interval);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         tokio::select! {
-            () = &mut shutdown => break,
+            _ = stop.changed() => break,
             _ = ticker.tick() => {}
         }
         // A pass can sit in retry backoff for a minute while the server is
         // down; stop promptly. Abandoning it is safe: cursors only move after
         // the server accepted a batch, and are saved atomically.
         let result = tokio::select! {
-            () = &mut shutdown => break,
+            _ = stop.changed() => break,
             r = collector.pass(&srcs, &mut state, &pass_opts) => r,
         };
         match result {
-            Ok(s) if s.lines_sent > 0 => {
-                tracing::info!(
-                    "shipped {} lines from {} files",
-                    s.lines_sent,
-                    s.files_with_new_data
-                )
-            }
+            Ok(s) if s.lines_sent > 0 => tracing::info!(
+                "{}: shipped {} lines from {} files",
+                target.name,
+                s.lines_sent,
+                s.files_with_new_data
+            ),
             Ok(_) => {}
             Err(e) => {
-                tracing::warn!("collection pass failed, will retry: {e:#}");
+                tracing::warn!("{}: collection pass failed, will retry: {e:#}", target.name);
                 // Cursors on disk are the source of truth after a failure.
-                state = State::load(&cfg.state_path())?;
+                state = load_target_state(cfg, target)?;
             }
         }
-    }
-
-    for task in relay_tasks {
-        task.abort();
     }
     Ok(())
 }
