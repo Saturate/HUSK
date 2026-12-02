@@ -90,7 +90,6 @@ write_collector_config() {
 [collector]
 server_url = "$URL"
 relay_listen = "127.0.0.1:$RELAY_PORT"
-sources = ["claude-code"]
 EOF
 }
 

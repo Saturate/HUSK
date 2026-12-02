@@ -49,6 +49,7 @@ impl FileSource for ClaudeCode {
             Ok(h) => LineHint {
                 cwd: h.cwd,
                 git_branch: h.git_branch.filter(|b| !b.is_empty() && b != "HEAD"),
+                git_remote: None,
             },
             Err(_) => LineHint::default(),
         }

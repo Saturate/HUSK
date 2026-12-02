@@ -93,6 +93,8 @@ pub struct Config {
     pub husk_home: PathBuf,
     /// `~/.claude`
     pub claude_dir: PathBuf,
+    /// `~/.codex`
+    pub codex_dir: PathBuf,
     pub sources: Vec<String>,
     /// Never sent to any target.
     pub exclude_paths: Vec<PathBuf>,
@@ -294,6 +296,9 @@ pub fn load(server_url_override: Option<String>) -> Result<Config> {
     let claude_dir = std::env::var_os("HUSK_CLAUDE_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".claude"));
+    let codex_dir = std::env::var_os("HUSK_CODEX_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".codex"));
 
     let toml_path = husk_home.join("husk.toml");
     let file: FileConfig = match read_optional(&toml_path)? {
@@ -350,10 +355,12 @@ pub fn load(server_url_override: Option<String>) -> Result<Config> {
         host,
         husk_home,
         claude_dir,
+        codex_dir,
+        // Every supported tool; one that isn't installed just has no files.
         sources: section
             .sources
             .clone()
-            .unwrap_or_else(|| vec!["claude-code".to_string()]),
+            .unwrap_or_else(|| vec!["claude-code".to_string(), "codex".to_string()]),
         exclude_paths: section
             .exclude_paths
             .clone()
@@ -524,6 +531,7 @@ mod tests {
             host: "h".into(),
             husk_home: "/tmp/h".into(),
             claude_dir: "/tmp/c".into(),
+            codex_dir: "/tmp/x".into(),
             sources: vec![],
             exclude_paths: vec!["/Users/me/code/secret".into()],
             max_batch_bytes: 1,

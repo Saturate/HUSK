@@ -19,13 +19,21 @@ pub struct ProjectResolver {
 }
 
 impl ProjectResolver {
-    pub fn resolve(&mut self, cwd: Option<&str>, branch: Option<String>) -> Option<Project> {
+    pub fn resolve(
+        &mut self,
+        cwd: Option<&str>,
+        branch: Option<String>,
+        remote_url: Option<&str>,
+    ) -> Option<Project> {
         let cwd = cwd?;
-        let remote = self
-            .remotes
-            .entry(cwd.to_string())
-            .or_insert_with(|| git_remote(cwd))
-            .clone();
+        let remote = match remote_url.and_then(normalize_remote) {
+            Some(r) => Some(r),
+            None => self
+                .remotes
+                .entry(cwd.to_string())
+                .or_insert_with(|| git_remote(cwd))
+                .clone(),
+        };
         Some(Project {
             cwd: Some(cwd.to_string()),
             git_remote: remote,
@@ -124,6 +132,6 @@ mod tests {
 
     #[test]
     fn missing_cwd_yields_no_project() {
-        assert_eq!(ProjectResolver::default().resolve(None, None), None);
+        assert_eq!(ProjectResolver::default().resolve(None, None, None), None);
     }
 }

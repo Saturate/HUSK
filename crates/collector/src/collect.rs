@@ -155,7 +155,18 @@ impl<'a> Collector<'a> {
 
                     for line in read.lines {
                         let hint = source.hint(&line.text);
-                        let project = self.projects.resolve(hint.cwd.as_deref(), hint.git_branch);
+                        if hint.cwd.is_some() {
+                            stream.cwd = hint.cwd;
+                            stream.git_branch = hint.git_branch;
+                            stream.git_remote = hint.git_remote;
+                        } else if hint.git_branch.is_some() {
+                            stream.git_branch = hint.git_branch;
+                        }
+                        let project = self.projects.resolve(
+                            stream.cwd.as_deref(),
+                            stream.git_branch.clone(),
+                            stream.git_remote.as_deref(),
+                        );
                         if !self.target.accepts_project(project.as_ref()) {
                             summary.lines_filtered += 1;
                             continue;

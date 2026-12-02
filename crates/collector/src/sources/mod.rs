@@ -3,12 +3,15 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 
 pub mod claude_code;
+pub mod codex;
 
 /// What a source can tell about a line without the server's parser.
 #[derive(Debug, Default, PartialEq)]
 pub struct LineHint {
     pub cwd: Option<String>,
     pub git_branch: Option<String>,
+    /// Remote URL when the log records it, so git needn't be asked.
+    pub git_remote: Option<String>,
 }
 
 /// A tool whose session logs are append-only files under one root.
@@ -41,6 +44,9 @@ pub fn enabled_sources(cfg: &crate::config::Config) -> Vec<Box<dyn FileSource>> 
         out.push(Box::new(claude_code::ClaudeCode::new(
             cfg.claude_dir.clone(),
         )));
+    }
+    if cfg.source_enabled("codex") {
+        out.push(Box::new(codex::Codex::new(cfg.codex_dir.clone())));
     }
     out
 }

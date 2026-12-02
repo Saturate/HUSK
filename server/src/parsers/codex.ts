@@ -1,0 +1,221 @@
+import { getLogger } from "@logtape/logtape";
+import { z } from "zod";
+import { isTransientDbError } from "../db-errors.js";
+import { deterministicSpanId, traceIdForSession } from "../span-ids.js";
+import type { UpsertSpanParams } from "../span-merge.js";
+import { canWriteTrace } from "../trace-ownership.js";
+import type { EventParser } from "./index.js";
+
+const log = getLogger(["husk", "parser", "codex"]);
+
+/**
+ * Codex CLI rollouts: ~/.codex/sessions/YYYY/MM/DD/rollout-<ts>-<uuid>.jsonl.
+ * Only some lines name the session, but every file name does, so the
+ * session comes from the file. Unknown line types stay in the raw archive.
+ */
+const SESSION_FROM_FILE =
+	/rollout-.*?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i;
+
+const count = z.number().int().nonnegative().optional().catch(undefined);
+
+const lineSchema = z.looseObject({
+	timestamp: z.string(),
+	type: z.string(),
+	payload: z.looseObject({}).optional(),
+});
+
+const turnContext = z.looseObject({ model: z.string().optional() });
+const tokenRecord = z.looseObject({
+	response_id: z.string(),
+	usage: z.looseObject({
+		input_tokens: count,
+		cached_input_tokens: count,
+		cache_write_input_tokens: count,
+		output_tokens: count,
+	}),
+});
+const message = z.looseObject({
+	type: z.literal("message"),
+	role: z.string(),
+	id: z.string().optional(),
+	content: z.array(z.looseObject({ type: z.string(), text: z.string().optional() })).default([]),
+});
+const toolCall = z.looseObject({
+	type: z.enum(["function_call", "custom_tool_call"]),
+	call_id: z.string(),
+	name: z.string(),
+	arguments: z.string().optional(),
+	input: z.string().optional(),
+});
+const toolOutput = z.looseObject({
+	type: z.enum(["function_call_output", "custom_tool_call_output"]),
+	call_id: z.string(),
+	output: z.unknown(),
+});
+
+const MAX_SUMMARY = 2000;
+
+function summarizeArguments(raw: string | undefined): string | null {
+	if (!raw) return null;
+	try {
+		const parsed: unknown = JSON.parse(raw);
+		if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+			const obj: Record<string, unknown> = { ...parsed };
+			const command = obj.command;
+			if (Array.isArray(command) && command.every((c) => typeof c === "string")) {
+				return command.join(" ").slice(0, MAX_SUMMARY);
+			}
+			if (typeof command === "string") return command.slice(0, MAX_SUMMARY);
+		}
+	} catch {
+		// not JSON: use as-is
+	}
+	return raw.slice(0, MAX_SUMMARY);
+}
+
+export const parseCodex: EventParser = async (events, { provider, apiKeyId }) => {
+	const allowed = new Map<string, boolean>();
+	const touched = new Set<string>();
+	// The model is set per turn on turn_context lines, not on token records.
+	const modelByFile = new Map<string, string>();
+	let spans = 0;
+	let failed = 0;
+
+	const upsert = async (params: Omit<UpsertSpanParams, "source">) => {
+		await provider.upsertSpan({ ...params, source: "transcript" });
+		spans++;
+	};
+
+	for (const event of events) {
+		try {
+			const sessionId = SESSION_FROM_FILE.exec(event.file)?.[1]?.toLowerCase();
+			if (!sessionId) continue;
+			const parsed = lineSchema.safeParse(JSON.parse(event.line));
+			if (!parsed.success) continue;
+			const line = parsed.data;
+			const tsMs = Date.parse(line.timestamp);
+			if (Number.isNaN(tsMs)) continue;
+			const ts = new Date(tsMs).toISOString();
+			const payload = line.payload ?? {};
+
+			const traceId = traceIdForSession(sessionId);
+			if (!allowed.has(traceId)) {
+				const existing = await provider.getTrace(traceId);
+				allowed.set(traceId, !existing || canWriteTrace(existing, apiKeyId));
+			}
+			if (!allowed.get(traceId)) continue;
+
+			const trace = await provider.ensureTrace({
+				traceId,
+				apiKeyId,
+				project: event.project?.git_remote ?? null,
+				gitBranch: event.project?.git_branch ?? null,
+				agentType: "codex",
+				startedAt: ts,
+			});
+			// Re-check: another user may have created the trace between the two calls.
+			if (!canWriteTrace(trace, apiKeyId)) {
+				allowed.set(traceId, false);
+				continue;
+			}
+			touched.add(traceId);
+
+			if (line.type === "turn_context") {
+				const ctx = turnContext.safeParse(payload);
+				if (ctx.success && ctx.data.model) modelByFile.set(event.file, ctx.data.model);
+				continue;
+			}
+
+			if (line.type === "token_usage_record") {
+				const rec = tokenRecord.safeParse(payload);
+				if (!rec.success) continue;
+				const u = rec.data.usage;
+				const cached = u.cached_input_tokens ?? 0;
+				await upsert({
+					traceId,
+					spanId: deterministicSpanId(traceId, "turn", rec.data.response_id),
+					kind: "turn",
+					name: "turn",
+					startedAt: ts,
+					endedAt: ts,
+					model: modelByFile.get(event.file) ?? null,
+					// OpenAI counts cached tokens inside input_tokens.
+					inputTokens: Math.max((u.input_tokens ?? 0) - cached, 0),
+					outputTokens: u.output_tokens ?? 0,
+					cacheReadTokens: cached,
+					cacheCreateTokens: u.cache_write_input_tokens ?? 0,
+					attributes: { request_id: rec.data.response_id },
+				});
+				continue;
+			}
+
+			if (line.type !== "response_item") continue;
+
+			const call = toolCall.safeParse(payload);
+			if (call.success) {
+				await upsert({
+					traceId,
+					spanId: deterministicSpanId(traceId, "tool", call.data.call_id),
+					kind: "tool",
+					name: `tool/${call.data.name}`,
+					startedAt: ts,
+					toolName: call.data.name,
+					inputSummary:
+						call.data.type === "function_call"
+							? summarizeArguments(call.data.arguments)
+							: (call.data.input?.slice(0, MAX_SUMMARY) ?? null),
+					attributes: { tool_use_id: call.data.call_id },
+				});
+				continue;
+			}
+
+			const output = toolOutput.safeParse(payload);
+			if (output.success) {
+				await upsert({
+					traceId,
+					spanId: deterministicSpanId(traceId, "tool", output.data.call_id),
+					kind: "tool",
+					name: "tool",
+					startedAt: ts,
+					endedAt: ts,
+					outputSize: JSON.stringify(output.data.output ?? "").length,
+					attributes: { tool_use_id: output.data.call_id },
+				});
+				continue;
+			}
+
+			const msg = message.safeParse(payload);
+			if (msg.success && msg.data.role === "user") {
+				const text = msg.data.content
+					.flatMap((c) => (c.type === "input_text" && c.text ? [c.text] : []))
+					.join("\n");
+				// Codex injects environment and instruction blocks as user messages.
+				if (!text || text.trimStart().startsWith("<")) continue;
+				await upsert({
+					traceId,
+					spanId: deterministicSpanId(traceId, "prompt", msg.data.id ?? `${event.offset}`),
+					kind: "prompt",
+					name: "prompt",
+					startedAt: ts,
+					endedAt: ts,
+					inputSummary: text.slice(0, MAX_SUMMARY),
+					attributes: { prompt_length: text.length },
+				});
+			}
+		} catch (err) {
+			if (isTransientDbError(err)) throw err;
+			// One bad line must not fail the batch: the collector would resend it
+			// and stall on it forever.
+			failed++;
+			log.warn("Codex line at {file}:{offset} skipped: {error}", {
+				file: event.file,
+				offset: event.offset,
+				error: err instanceof Error ? err.message : String(err),
+			});
+		}
+	}
+
+	for (const traceId of touched) await provider.recomputeTraceTotals(traceId);
+	if (failed > 0) log.warn("Codex parser skipped {failed} lines", { failed });
+	return { spans, traces: touched.size };
+};

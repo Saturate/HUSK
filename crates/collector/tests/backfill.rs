@@ -69,6 +69,7 @@ fn env(server_url: &str) -> Env {
         host: "test-host".into(),
         husk_home: dir.path().join("husk"),
         claude_dir: claude.clone(),
+        codex_dir: dir.path().join("codex"),
         sources: vec!["claude-code".into()],
         exclude_paths: vec![],
         max_batch_bytes: 1 << 20,
@@ -648,4 +649,48 @@ async fn single_target_cursors_move_to_the_default_target() {
     );
     assert!(!legacy.exists());
     assert!(e.cfg.targets[0].state_path(&e.cfg.husk_home).exists());
+}
+
+#[tokio::test]
+async fn codex_lines_inherit_the_project_named_once_per_file() {
+    let (url, stub) = start_stub().await;
+    let mut e = env(&url);
+    e.cfg.sources = vec!["codex".into()];
+    let day = e.cfg.codex_dir.join("sessions/2026/12/01");
+    fs::create_dir_all(&day).unwrap();
+    let rollout =
+        day.join("rollout-2026-12-01T19-33-12-01a232e1-da49-73d1-bc22-cef8857c70fc.jsonl");
+    append(
+        &rollout,
+        concat!(
+            r#"{"timestamp":"2026-12-01T19:33:12Z","type":"session_meta","payload":{"cwd":"/nonexistent/app","git":{"branch":"main","repository_url":"https://github.com/acme/app.git"}}}"#,
+            "\n",
+            r#"{"timestamp":"2026-12-01T19:33:13Z","type":"response_item","payload":{"type":"message","role":"user"}}"#,
+            "\n"
+        ),
+    );
+    run_pass(&e.cfg).await.unwrap();
+
+    // A later pass starts mid-file, after the session_meta line.
+    append(
+        &rollout,
+        concat!(
+            r#"{"timestamp":"2026-12-01T19:33:20Z","type":"token_usage_record","payload":{"response_id":"r1"}}"#,
+            "\n"
+        ),
+    );
+    run_pass(&e.cfg).await.unwrap();
+
+    let events = sent_events(&stub);
+    assert_eq!(events.len(), 3);
+    for ev in &events {
+        assert_eq!(ev["source"], "codex");
+        assert_eq!(ev["project"]["git_remote"], "acme/app", "{ev}");
+        assert_eq!(ev["project"]["git_branch"], "main");
+        assert_eq!(ev["project"]["cwd"], "/nonexistent/app");
+    }
+    assert_eq!(
+        events[0]["file"],
+        "sessions/2026/12/01/rollout-2026-12-01T19-33-12-01a232e1-da49-73d1-bc22-cef8857c70fc.jsonl"
+    );
 }

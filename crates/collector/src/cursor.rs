@@ -19,6 +19,15 @@ pub struct StreamState {
     /// Lines too large to ship (counted, never retried).
     #[serde(default)]
     pub skipped_lines: u64,
+    /// Last project seen in this file. Some logs (Codex) only name the
+    /// working directory on a few lines; later lines, also in later passes,
+    /// belong to the same project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git_branch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git_remote: Option<String>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -204,6 +213,7 @@ mod tests {
                 offset: 42,
                 generation: 1,
                 skipped_lines: 0,
+                ..Default::default()
             },
         );
         s.save(&path).unwrap();
