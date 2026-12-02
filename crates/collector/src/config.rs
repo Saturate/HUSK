@@ -97,6 +97,8 @@ pub struct Config {
     pub codex_dir: PathBuf,
     /// pi's session store (`locations::pi_store`).
     pub pi_store: crate::locations::PiStore,
+    /// opencode's SQLite database (`locations::opencode_db`).
+    pub opencode_db: PathBuf,
     pub sources: Vec<String>,
     /// Never sent to any target.
     pub exclude_paths: Vec<PathBuf>,
@@ -303,6 +305,10 @@ pub fn load(server_url_override: Option<String>) -> Result<Config> {
         || crate::locations::codex_home(&home, env("CODEX_HOME").as_deref()),
         PathBuf::from,
     );
+    let opencode_db = env("HUSK_OPENCODE_DB").map_or_else(
+        || crate::locations::opencode_db(&home, env("XDG_DATA_HOME").as_deref()),
+        PathBuf::from,
+    );
     let pi_store = crate::locations::pi_store(
         &home,
         env("PI_CODING_AGENT_DIR").as_deref(),
@@ -366,11 +372,13 @@ pub fn load(server_url_override: Option<String>) -> Result<Config> {
         claude_dir,
         codex_dir,
         pi_store,
+        opencode_db,
         // Every supported tool; one that isn't installed just has no files.
-        sources: section
-            .sources
-            .clone()
-            .unwrap_or_else(|| ["claude-code", "codex", "pi"].map(str::to_string).to_vec()),
+        sources: section.sources.clone().unwrap_or_else(|| {
+            ["claude-code", "codex", "pi", "opencode"]
+                .map(str::to_string)
+                .to_vec()
+        }),
         exclude_paths: section
             .exclude_paths
             .clone()
@@ -543,6 +551,7 @@ mod tests {
             claude_dir: "/tmp/c".into(),
             codex_dir: "/tmp/x".into(),
             pi_store: crate::locations::PiStore::PerProject("/tmp/p".into()),
+            opencode_db: "/tmp/o.db".into(),
             sources: vec![],
             exclude_paths: vec!["/Users/me/code/secret".into()],
             max_batch_bytes: 1,

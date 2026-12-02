@@ -4,6 +4,7 @@ use anyhow::Result;
 
 pub mod claude_code;
 pub mod codex;
+pub mod opencode;
 pub mod pi;
 
 /// What a source can tell about a line without the server's parser.

@@ -7,6 +7,7 @@ use crate::config::{Config, DEFAULT_TARGET, Target};
 use crate::cursor::{State, StreamState, read_lines};
 use crate::project::ProjectResolver;
 use crate::ship::{Event, Shipper};
+use crate::sources::opencode::OpenCode;
 use crate::sources::{FileSource, is_never_collect};
 
 /// JSON escaping can double a transcript line (every `"` becomes `\"`), and
@@ -207,8 +208,97 @@ impl<'a> Collector<'a> {
                 }
             }
         }
+        if self.cfg.source_enabled("opencode") {
+            self.pass_opencode(&mut batch, state, opts, &mut summary)
+                .await?;
+        }
         self.flush(&mut batch, state, opts, &mut summary).await?;
         Ok(summary)
+    }
+
+    /// opencode keeps sessions in SQLite; each session is a stream whose
+    /// offsets are message `seq` numbers (see `sources::opencode`).
+    async fn pass_opencode(
+        &mut self,
+        batch: &mut BatchBuilder,
+        state: &mut State,
+        opts: &PassOptions,
+        summary: &mut Summary,
+    ) -> Result<()> {
+        let oc = OpenCode::new(self.cfg.opencode_db.clone());
+        if self.cfg.is_excluded(oc.db_path()) || !self.target.accepts_path(oc.db_path()) {
+            return Ok(());
+        }
+        let Some(conn) = oc.open()? else {
+            return Ok(());
+        };
+        for session in oc.streams(&conn)? {
+            if let Some(dir) = session.directory.as_deref() {
+                let dir = std::path::Path::new(dir);
+                if self.cfg.is_excluded(dir) || !self.target.accepts_path(dir) {
+                    continue;
+                }
+            }
+            let project = self
+                .projects
+                .resolve(session.directory.as_deref(), None, None);
+            if !self.target.accepts_project(project.as_ref()) {
+                continue;
+            }
+            let key = format!("{}:{}", oc.name(), session.session_id);
+            let file_id = format!("opencode.db#{}", session.session_id);
+            let mut stream = batch
+                .pending
+                .get(&key)
+                .or_else(|| state.streams.get(&key))
+                .cloned()
+                .unwrap_or_default();
+            let mut counted = false;
+            loop {
+                let lines_left = MAX_EVENTS_PER_BATCH - batch.events.len();
+                let rows = oc.read(&conn, &session.session_id, stream.offset, lines_left.max(1))?;
+                if rows.is_empty() {
+                    break;
+                }
+                if !counted {
+                    summary.files_seen += 1;
+                    summary.files_with_new_data += 1;
+                    counted = true;
+                }
+                for row in rows {
+                    let event = Event {
+                        source: oc.name(),
+                        file: file_id.clone(),
+                        offset: row.offset,
+                        project: project.clone(),
+                        line: row.line,
+                    };
+                    let size = serde_json::to_vec(&event)?.len() + 1;
+                    if size > MAX_EVENT_BYTES {
+                        stream.skipped_lines += 1;
+                        summary.lines_skipped += 1;
+                        stream.offset = row.offset + 1;
+                        continue;
+                    }
+                    if batch.bytes + size > self.cfg.max_batch_bytes && !batch.events.is_empty() {
+                        let mut upto = stream.clone();
+                        upto.offset = row.offset;
+                        batch.pending.insert(key.clone(), upto);
+                        self.flush(batch, state, opts, summary).await?;
+                    }
+                    batch.bytes += size;
+                    batch.events.push(event);
+                    stream.offset = row.offset + 1;
+                }
+                batch.pending.insert(key.clone(), stream.clone());
+                if batch.bytes >= self.cfg.max_batch_bytes
+                    || batch.events.len() >= MAX_EVENTS_PER_BATCH
+                {
+                    self.flush(batch, state, opts, summary).await?;
+                }
+            }
+        }
+        Ok(())
     }
 
     async fn flush(

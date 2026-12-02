@@ -71,6 +71,7 @@ fn env(server_url: &str) -> Env {
         claude_dir: claude.clone(),
         codex_dir: dir.path().join("codex"),
         pi_store: husk_collector::locations::PiStore::PerProject(dir.path().join("pi")),
+        opencode_db: dir.path().join("opencode.db"),
         sources: vec!["claude-code".into()],
         exclude_paths: vec![],
         max_batch_bytes: 1 << 20,
@@ -694,4 +695,53 @@ async fn codex_lines_inherit_the_project_named_once_per_file() {
         events[0]["file"],
         "sessions/2026/12/01/rollout-2026-12-01T19-33-12-01a232e1-da49-73d1-bc22-cef8857c70fc.jsonl"
     );
+}
+
+#[tokio::test]
+async fn opencode_sessions_ship_once_and_wait_for_unfinished_replies() {
+    let (url, stub) = start_stub().await;
+    let mut e = env(&url);
+    e.cfg.sources = vec!["opencode".into()];
+    let db = rusqlite::Connection::open(&e.cfg.opencode_db).unwrap();
+    db.execute_batch(
+        "CREATE TABLE session_v2 (id TEXT PRIMARY KEY, directory TEXT NOT NULL, time_created INTEGER NOT NULL);
+         CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, type TEXT NOT NULL,
+           seq INTEGER NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL);
+         INSERT INTO session_v2 VALUES ('ses_1', '/nonexistent/app', 1);",
+    )
+    .unwrap();
+    let now = i64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis(),
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO session_message VALUES ('m1','ses_1','user',0,1,?1,'{\"text\":\"hi\"}'),
+         ('m2','ses_1','assistant',1,2,?1,'{\"time\":{\"created\":2}}')",
+        [now],
+    )
+    .unwrap();
+
+    run_pass(&e.cfg).await.unwrap();
+    let events = sent_events(&stub);
+    assert_eq!(events.len(), 1, "the unfinished reply must wait");
+    assert_eq!(events[0]["source"], "opencode");
+    assert_eq!(events[0]["file"], "opencode.db#ses_1");
+    assert_eq!(events[0]["offset"], 0);
+    assert_eq!(events[0]["project"]["cwd"], "/nonexistent/app");
+
+    db.execute(
+        "UPDATE session_message SET data = '{\"time\":{\"created\":2,\"completed\":9}}' WHERE id = 'm2'",
+        [],
+    )
+    .unwrap();
+    run_pass(&e.cfg).await.unwrap();
+    run_pass(&e.cfg).await.unwrap();
+    let events = sent_events(&stub);
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[1]["offset"], 1);
+    let line: Value = serde_json::from_str(events[1]["line"].as_str().unwrap()).unwrap();
+    assert_eq!(line["data"]["time"]["completed"], 9);
 }
