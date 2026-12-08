@@ -6,6 +6,7 @@ import { deterministicSpanId, traceIdForSession } from "../span-ids.js";
 import type { UpsertSpanParams } from "../span-merge.js";
 import { canWriteTrace } from "../trace-ownership.js";
 import type { EventParser } from "./index.js";
+import { projectName } from "./project.js";
 
 const log = getLogger(["husk", "parser", "codex"]);
 
@@ -121,7 +122,7 @@ export const parseCodex: EventParser = async (events, { provider, apiKeyId }) =>
 			const trace = await provider.ensureTrace({
 				traceId,
 				apiKeyId,
-				project: event.project?.git_remote ?? null,
+				project: projectName(event.project),
 				gitBranch: event.project?.git_branch ?? null,
 				agentType: "codex",
 				startedAt: ts,

@@ -6,6 +6,7 @@ import { deterministicSpanId, traceIdForSession } from "../span-ids.js";
 import type { UpsertSpanParams } from "../span-merge.js";
 import { canWriteTrace } from "../trace-ownership.js";
 import type { EventParser } from "./index.js";
+import { projectName } from "./project.js";
 
 const log = getLogger(["husk", "parser", "claude-code"]);
 
@@ -145,7 +146,7 @@ export const parseClaudeCode: EventParser = async (events, { provider, apiKeyId 
 			const trace = await provider.ensureTrace({
 				traceId,
 				apiKeyId,
-				project: event.project?.git_remote ?? null,
+				project: projectName(event.project),
 				gitBranch: line.gitBranch ?? event.project?.git_branch ?? null,
 				agentType: "claude-code",
 				startedAt: ts,
