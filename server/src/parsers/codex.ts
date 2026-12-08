@@ -177,6 +177,22 @@ export const parseCodex: EventParser = async (events, { provider, apiKeyId }) =>
 					cacheCreateTokens: u.cache_write_input_tokens ?? 0,
 					attributes: { request_id: rec.data.response_id },
 				});
+				// A response's tool calls come just before its usage record and
+				// nothing else links them. Lines arrive in order, so the calls
+				// still without a parent belong to this response, even when they
+				// came in an earlier batch.
+				const turnSpanId = deterministicSpanId(traceId, "turn", rec.data.response_id);
+				for (const tool of await provider.getSpansForTrace(traceId, "tool")) {
+					if (tool.parent_span_id !== null || tool.started_at > ts) continue;
+					await upsert({
+						traceId,
+						spanId: tool.span_id,
+						parentSpanId: turnSpanId,
+						kind: "tool",
+						name: tool.name,
+						startedAt: tool.started_at,
+					});
+				}
 				continue;
 			}
 

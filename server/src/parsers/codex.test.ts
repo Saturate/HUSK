@@ -121,7 +121,7 @@ afterEach(() => {
 	else process.env.HUSK_RAW_DIR = previousRawDir;
 });
 
-function send(lines = rollout, file = FILE) {
+function send(lines = rollout, file = FILE, firstIndex = 0) {
 	return testApp.request("/telemetry/ingest/events", {
 		method: "POST",
 		headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
@@ -130,7 +130,7 @@ function send(lines = rollout, file = FILE) {
 			events: lines.map((l, i) => ({
 				source: "codex",
 				file,
-				offset: i * 100,
+				offset: (firstIndex + i) * 100,
 				project: { cwd: "/Users/me/code/app", git_remote: "me/app", git_branch: "main" },
 				line: typeof l === "string" ? l : JSON.stringify(l),
 			})),
@@ -139,6 +139,20 @@ function send(lines = rollout, file = FILE) {
 }
 
 describe("Codex rollout parser", () => {
+	test("each tool call nests under the response that made it, across batches", async () => {
+		const split = rollout.findIndex(
+			(l) => typeof l !== "string" && JSON.stringify(l).includes('"response_id":"resp_2"'),
+		);
+		await send(rollout.slice(0, split));
+		await send(rollout.slice(split), FILE, split);
+
+		const spans = await telemetry.getSpansForTrace(traceId);
+		const parentOf = (callId: string) =>
+			spans.find((s) => s.span_id === deterministicSpanId(traceId, "tool", callId))?.parent_span_id;
+		expect(parentOf("call_1")).toBe(deterministicSpanId(traceId, "turn", "resp_1"));
+		expect(parentOf("call_2")).toBe(deterministicSpanId(traceId, "turn", "resp_2"));
+	});
+
 	test("builds a trace with turns, tools and the user's prompt", async () => {
 		expect((await send()).status).toBe(200);
 
