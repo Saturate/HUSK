@@ -136,6 +136,13 @@ export interface DateRangeOpts {
 	project?: string;
 }
 
+/** A session with no span starting or ending for this long counts as ended. */
+export const TRACE_IDLE_MS = 30 * 60 * 1000;
+
+export function idleCutoff(now = Date.now()): string {
+	return new Date(now - TRACE_IDLE_MS).toISOString();
+}
+
 export interface TraceQueryOpts extends DateRangeOpts {
 	status?: string;
 	model?: string;
@@ -219,6 +226,8 @@ export interface TelemetryProvider {
 	recomputeTraceTotals(traceId: string): Promise<void>;
 	/** Traces containing a span with this span_id (span IDs are only unique per trace). */
 	getSpanTraceIds(spanId: string): Promise<string[]>;
+	/** End active traces whose last activity is before `cutoff`. Returns how many. */
+	endIdleTraces(cutoff: string): Promise<number>;
 
 	// Query
 	getTrace(traceId: string): Promise<TraceRow | null>;

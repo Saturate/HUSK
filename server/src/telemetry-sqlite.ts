@@ -17,6 +17,7 @@ import type {
 	TraceRow,
 	TraceTotals,
 } from "./telemetry.js";
+import { idleCutoff } from "./telemetry.js";
 
 export class SqliteTelemetryProvider implements TelemetryProvider {
 	readonly name = "sqlite";
@@ -362,6 +363,28 @@ export class SqliteTelemetryProvider implements TelemetryProvider {
 				 WHERE trace_id = $t`,
 			)
 			.run({ $t: traceId });
+		getDb()
+			.query(
+				`UPDATE traces SET
+					status = CASE WHEN a.last < $cutoff THEN 'ended' ELSE 'active' END,
+					ended_at = CASE WHEN a.last < $cutoff THEN a.last ELSE NULL END
+				 FROM (SELECT MAX(COALESCE(ended_at, started_at)) AS last FROM spans WHERE trace_id = $t) a
+				 WHERE traces.trace_id = $t AND a.last IS NOT NULL`,
+			)
+			.run({ $t: traceId, $cutoff: idleCutoff() });
+	}
+
+	async endIdleTraces(cutoff: string): Promise<number> {
+		return getDb()
+			.query(
+				`UPDATE traces SET status = 'ended', ended_at = COALESCE(
+					(SELECT MAX(COALESCE(s.ended_at, s.started_at)) FROM spans s WHERE s.trace_id = traces.trace_id),
+					traces.started_at)
+				 WHERE status = 'active' AND COALESCE(
+					(SELECT MAX(COALESCE(s.ended_at, s.started_at)) FROM spans s WHERE s.trace_id = traces.trace_id),
+					traces.started_at) < $cutoff`,
+			)
+			.run({ $cutoff: cutoff }).changes;
 	}
 
 	// --- Query ---

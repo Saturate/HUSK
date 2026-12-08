@@ -13,6 +13,7 @@ import {
 	initTraceCompressionListener,
 	runTraceCompressionCycle,
 } from "./trace-compression-listener.js";
+import { initTraceIdleSweeper } from "./trace-idle.js";
 
 loadConfig();
 await initLogging();
@@ -62,6 +63,7 @@ if (getProvider().name === "ollama") {
 initCompressionListener();
 initTraceCompressionListener();
 initRetentionSweeper();
+initTraceIdleSweeper();
 runCompressionCycle().catch((err: unknown) =>
 	log.warn("Compression catch-up failed: {error}", {
 		error: err instanceof Error ? err.message : String(err),

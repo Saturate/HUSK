@@ -16,6 +16,7 @@ import type {
 	TraceRow,
 	TraceTotals,
 } from "./telemetry.js";
+import { idleCutoff } from "./telemetry.js";
 
 // biome-ignore lint/suspicious/noExplicitAny: postgres.js types loaded dynamically
 type Sql = any;
@@ -386,6 +387,28 @@ export class PostgresTelemetryProvider implements TelemetryProvider {
 			FROM agg
 			WHERE t.trace_id = ${traceId}
 		`;
+		const cutoff = idleCutoff();
+		await this.sql`
+			UPDATE traces t SET
+				status = CASE WHEN a.last < ${cutoff}::timestamptz THEN 'ended' ELSE 'active' END,
+				ended_at = CASE WHEN a.last < ${cutoff}::timestamptz THEN a.last ELSE NULL END
+			FROM (SELECT MAX(COALESCE(ended_at, started_at)) AS last FROM spans WHERE trace_id = ${traceId}) a
+			WHERE t.trace_id = ${traceId} AND a.last IS NOT NULL
+		`;
+	}
+
+	async endIdleTraces(cutoff: string): Promise<number> {
+		const result = await this.sql`
+			UPDATE traces t SET status = 'ended', ended_at = COALESCE(a.last, t.started_at)
+			FROM (
+				SELECT tr.trace_id, MAX(COALESCE(s.ended_at, s.started_at)) AS last
+				FROM traces tr LEFT JOIN spans s ON s.trace_id = tr.trace_id
+				WHERE tr.status = 'active'
+				GROUP BY tr.trace_id
+			) a
+			WHERE t.trace_id = a.trace_id AND COALESCE(a.last, t.started_at) < ${cutoff}::timestamptz
+		`;
+		return result.count;
 	}
 
 	// --- Query ---

@@ -194,6 +194,10 @@ export class OtlpTelemetryProvider implements TelemetryProvider {
 		return this.sqlite.getSpansForTrace(traceId, kind);
 	}
 
+	endIdleTraces(cutoff: string): Promise<number> {
+		return this.sqlite.endIdleTraces(cutoff);
+	}
+
 	agentCounts(): Promise<AgentCount[]> {
 		return this.sqlite.agentCounts();
 	}
