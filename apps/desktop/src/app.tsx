@@ -9,7 +9,7 @@ import { TraceDetailPage } from "@husk/ui/pages/trace-detail";
 import { TracingPage } from "@husk/ui/pages/tracing";
 import { UsagePage } from "@husk/ui/pages/usage";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
-import { Activity, DatabaseZap, LayoutDashboard, LogOut, Radio } from "lucide-react";
+import { Activity, DatabaseZap, Gauge, LayoutDashboard, LogOut, Radar, Radio } from "lucide-react";
 import type { ReactNode } from "react";
 import { HashRouter, NavLink, Navigate, Route, Routes } from "react-router";
 import { type Settings, backend, backendFetch } from "./backend";
@@ -22,8 +22,10 @@ const queryClient = new QueryClient({ defaultOptions: { queries: { retry: 1 } } 
 
 const NAV = [
 	{ to: "/collector", label: "Collector", icon: Radio },
-	{ to: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
+	{ to: "/now", label: "Now", icon: Radar },
 	{ to: "/tracing", label: "Sessions", icon: Activity },
+	{ to: "/usage", label: "Usage", icon: Gauge },
+	{ to: "/dashboard", label: "Stats", icon: LayoutDashboard },
 	{ to: "/sources", label: "Sources", icon: DatabaseZap },
 ];
 

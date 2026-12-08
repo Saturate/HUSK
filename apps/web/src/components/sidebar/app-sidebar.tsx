@@ -9,10 +9,12 @@ import {
 	Cpu,
 	DatabaseZap,
 	FolderOpen,
+	Gauge,
 	GitGraph,
 	KeyRound,
 	LayoutDashboard,
 	LogOut,
+	Radar,
 	ServerCog,
 	Settings2,
 	ShieldAlert,
@@ -48,28 +50,30 @@ export function AppSidebar() {
 			{/* Navigation */}
 			{/* biome-ignore lint/a11y/useKeyWithClickEvents: mobile sidebar close on nav click */}
 			<nav className="flex-1 overflow-y-auto py-3 space-y-4" onClick={isMobile ? close : undefined}>
-				<SidebarGroup label="Home">
-					<SidebarItem icon={LayoutDashboard} to="/dashboard" label="Dashboard" />
+				<SidebarGroup label="Agents">
+					<SidebarItem icon={Radar} to="/now" label="Now" />
+					<SidebarItem icon={Activity} to="/tracing" label="Sessions" />
+					<SidebarItem icon={Gauge} to="/usage" label="Usage" />
+					<SidebarItem icon={LayoutDashboard} to="/dashboard" label="Stats" />
 				</SidebarGroup>
 
-				<SidebarGroup label="Observability">
-					<SidebarItem icon={Blocks} to="/workspaces" label="Workspaces" />
+				<SidebarGroup label="Work">
 					<SidebarItem icon={FolderOpen} to="/projects" label="Projects" />
-					<SidebarItem icon={Activity} to="/tracing" label="Session Tracing" />
-					<SidebarItem icon={DatabaseZap} to="/sources" label="Sources" />
+					<SidebarItem icon={Blocks} to="/workspaces" label="Workspaces" />
 					<SidebarItem icon={Cpu} to="/models" label="Models" />
+					<SidebarItem icon={DatabaseZap} to="/sources" label="Sources" />
 					<SidebarItem icon={ShieldAlert} to="/secrets" label="Secrets" />
 				</SidebarGroup>
 
-				<SidebarGroup label="Knowledge">
+				<SidebarGroup label="Memory">
 					<SidebarItem icon={Brain} to="/knowledge" label="Knowledge" />
 					<SidebarItem icon={GitGraph} to="/graph" label="Graph" />
+					<SidebarItem icon={Clock} to="/timeline" label="Timeline" />
 				</SidebarGroup>
 
-				<SidebarGroup label="User Settings">
-					<SidebarItem icon={KeyRound} to="/keys" label="API Keys" />
+				<SidebarGroup label="Settings">
 					<SidebarItem icon={Settings2} to="/settings" label="Settings" />
-					<SidebarItem icon={Clock} to="/timeline" label="Timeline" />
+					<SidebarItem icon={KeyRound} to="/keys" label="API Keys" />
 				</SidebarGroup>
 
 				{isAdmin && (

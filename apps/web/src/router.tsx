@@ -71,6 +71,8 @@ export function App() {
 									>
 										<Route path="/dashboard" element={<DashboardPage />} />
 										<Route path="/now" element={<NowPage />} />
+										<Route path="/sessions" element={<Navigate to="/tracing" replace />} />
+										<Route path="/stats" element={<Navigate to="/dashboard" replace />} />
 										<Route path="/usage" element={<UsagePage />} />
 										<Route path="/tracing" element={<WebTracingPage />} />
 										<Route path="/tracing/:traceId" element={<TraceDetailPage />} />
