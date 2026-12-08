@@ -1,9 +1,11 @@
-import { execSync } from "node:child_process";
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { closeSync, openSync, readFileSync, readSync, readdirSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { homedir } from "node:os";
 import * as p from "@clack/prompts";
+import { isCollectorInstalled } from "../lib/collector.js";
 import { readCredentials } from "../lib/credentials.js";
+import { paths } from "../lib/paths.js";
 import { banner } from "../lib/ui.js";
 
 interface MemoryFile {
@@ -35,55 +37,89 @@ function parseFrontmatter(raw: string): { meta: Record<string, string>; body: st
 	return { meta, body: match[2].trim() };
 }
 
-/** Reconstruct project name from Claude's dir name by finding the actual directory on disk */
-function projectFromPath(dirName: string): string | null {
-	// Strip everything before 'code-' to get the project path segments
-	const codeIdx = dirName.indexOf("-code-");
-	if (codeIdx < 0) return null;
-	const rest = dirName.slice(codeIdx + 6); // after "-code-"
-
-	// Strip "github-" prefix if present
-	const projectPart = rest.startsWith("github-") ? rest.slice(7) : rest;
-	if (!projectPart) return null;
-
-	// Reconstruct the filesystem path from the home dir
-	const homePrefix = dirName.slice(1, codeIdx).replaceAll("-", "/"); // "Users/alkj"
-	const codePath = `/${homePrefix}/code`;
-	const githubPath = `${codePath}/github`;
-
-	// Try to find the actual directory by testing path candidates
-	// The challenge: hyphens could be path separators OR literal hyphens in dir names
-	// Strategy: try git remote from the most likely paths
-	const candidates: string[] = [];
-
-	// Direct match under github/
-	if (rest.startsWith("github-")) {
-		candidates.push(join(githubPath, projectPart.replaceAll("-", "/")));
-		candidates.push(join(githubPath, projectPart));
+/**
+ * A remote URL's path, as husk-collector names projects: owner/repo, or
+ * org/project/repo for Azure DevOps.
+ */
+export function normalizeRemote(url: string): string | null {
+	const trimmed = url.trim();
+	if (!trimmed) return null;
+	let path: string;
+	const scheme = trimmed.indexOf("://");
+	if (scheme >= 0) {
+		const afterHost = trimmed.slice(scheme + 3).indexOf("/");
+		if (afterHost < 0) return null;
+		path = trimmed.slice(scheme + 3 + afterHost + 1);
+	} else if (trimmed.includes(":")) {
+		path = trimmed.slice(trimmed.indexOf(":") + 1).replace(/^v3\//, "");
+	} else {
+		path = trimmed;
 	}
+	path = path.replace(/^\/+|\/+$/g, "").replace(/\.git$/, "");
+	if (!path) return null;
+	try {
+		return decodeURIComponent(path);
+	} catch {
+		return path;
+	}
+}
 
-	// Direct match under code/
-	candidates.push(join(codePath, rest.replaceAll("-", "/")));
-	candidates.push(join(codePath, rest));
+const CWD_SCAN_LINES = 200;
+/** Transcripts can be hundreds of MB; the cwd is near the top. */
+const CWD_SCAN_BYTES = 256 * 1024;
 
-	for (const candidate of candidates) {
-		try {
-			if (!statSync(candidate).isDirectory()) continue;
-			const remote = execSync("git remote get-url origin", {
-				cwd: candidate,
-				stdio: ["pipe", "pipe", "pipe"],
-				timeout: 2000,
-			}).toString().trim();
-			const repoMatch = remote.match(/[/:]([^/]+?)(?:\.git)?$/);
-			if (repoMatch) return repoMatch[1];
-		} catch {
-			continue;
+function readHead(path: string): string {
+	const fd = openSync(path, "r");
+	try {
+		const buf = Buffer.alloc(CWD_SCAN_BYTES);
+		const n = readSync(fd, buf, 0, CWD_SCAN_BYTES, 0);
+		return buf.subarray(0, n).toString("utf-8");
+	} finally {
+		closeSync(fd);
+	}
+}
+
+/** The directory Claude Code sessions in this project folder ran in, from their transcripts. */
+function sessionCwd(projectDir: string): string | null {
+	let files: string[];
+	try {
+		files = readdirSync(projectDir).filter((f) => f.endsWith(".jsonl"));
+	} catch {
+		return null;
+	}
+	for (const file of files) {
+		const lines = readHead(join(projectDir, file)).split("\n", CWD_SCAN_LINES);
+		for (const line of lines) {
+			try {
+				const parsed: unknown = JSON.parse(line);
+				if (typeof parsed === "object" && parsed !== null && "cwd" in parsed && typeof parsed.cwd === "string") {
+					return parsed.cwd;
+				}
+			} catch {
+				// Partial or non-JSON line.
+			}
 		}
 	}
+	return null;
+}
 
-	// Fallback: use the last segment, replacing hyphens with dots for known patterns
-	// e.g., "DCC-Frontends" -> try "DCC.Frontends"
-	return projectPart;
+/** The git remote of the directory a Claude project folder's sessions ran in, else that directory's name. */
+export function projectForClaudeDir(projectDir: string): string | null {
+	const cwd = sessionCwd(projectDir);
+	if (!cwd) return null;
+	try {
+		const remote = execFileSync("git", ["-C", cwd, "remote", "get-url", "origin"], {
+			stdio: ["ignore", "pipe", "ignore"],
+			timeout: 2000,
+		})
+			.toString()
+			.trim();
+		const name = normalizeRemote(remote);
+		if (name) return name;
+	} catch {
+		// Not a repository, no origin, or the directory is gone.
+	}
+	return basename(cwd) || null;
 }
 
 function discoverClaudeMemories(): MemoryFile[] {
@@ -123,7 +159,7 @@ function discoverClaudeMemories(): MemoryFile[] {
 				type: meta.type ?? "project",
 				description: meta.description ?? "",
 				content: body,
-				project: projectFromPath(dir),
+				project: projectForClaudeDir(join(claudeDir, dir)),
 				modified_at: mtime,
 				origin_session_id: meta.originSessionId ?? null,
 				source_file: file,
@@ -150,10 +186,35 @@ function scopeFromType(type: string): "session" | "project" | "global" {
 	return "project";
 }
 
+/**
+ * Import Claude Code memory files, then let husk-collector send any session
+ * logs it hasn't shipped yet (it resumes from its own cursors).
+ */
 export async function syncCommand(opts?: { dryRun?: boolean }) {
 	const dryRun = opts?.dryRun ?? false;
-
 	banner();
+	await syncMemories(dryRun);
+	runBackfill(dryRun);
+}
+
+function runBackfill(dryRun: boolean): void {
+	if (!isCollectorInstalled()) {
+		p.log.info("husk-collector isn't installed, so session logs weren't synced. Run `husk init` to add it.");
+		return;
+	}
+	p.log.step(dryRun ? "Counting unsent session logs..." : "Sending unsent session logs...");
+	try {
+		execFileSync(paths.collector, dryRun ? ["backfill", "--dry-run"] : ["backfill"], {
+			stdio: "inherit",
+			env: { ...process.env, HUSK_HOME: paths.home },
+		});
+	} catch {
+		p.log.error(`husk-collector backfill failed; see the output above or ${paths.collectorLog}`);
+		process.exitCode = 1;
+	}
+}
+
+async function syncMemories(dryRun: boolean): Promise<void> {
 	p.intro(dryRun ? "Sync (dry run)" : "Sync Claude Code memories to HUSK");
 
 	const memories = discoverClaudeMemories();

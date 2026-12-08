@@ -36,7 +36,7 @@ Commands:
   config         View/edit existing husk.toml interactively
   stop           Stop the running server
   status         Show server status, port, version
-  sync           Sync memories from AI clients (Claude Code, etc.) into HUSK
+  sync           Import Claude Code memories and send unsent session logs
   logs           Tail ~/.husk/husk.log
 
 Options:
@@ -46,7 +46,7 @@ Options:
   --version, -v  Show version
 
 Sync options:
-  --dry-run      List memories that would be synced without importing
+  --dry-run      List what would be synced without sending anything
 
 Logs options:
   --follow, -f   Follow log output (like tail -f)
