@@ -14,6 +14,7 @@ import type {
 	SpanUpdates,
 	StartTraceParams,
 	TelemetryProvider,
+	TitleSource,
 	ToolStats,
 	TraceQueryOpts,
 	TraceRow,
@@ -44,6 +45,8 @@ const BREAKDOWN_COLUMN: Record<BreakdownDimension, string> = {
 	model: "model",
 	project: "project",
 };
+
+const TITLE_RANK: Record<TitleSource, number> = { custom: 3, ai: 2, prompt: 1 };
 
 export class SqliteTelemetryProvider implements TelemetryProvider {
 	readonly name = "sqlite";
@@ -308,6 +311,7 @@ export class SqliteTelemetryProvider implements TelemetryProvider {
 				m.durationMs ?? null,
 				m.toolName ?? null,
 				m.inputSummary ?? null,
+				m.outputSummary ?? null,
 				m.exitCode ?? null,
 				m.outputSize ?? null,
 				m.model ?? null,
@@ -324,7 +328,7 @@ export class SqliteTelemetryProvider implements TelemetryProvider {
 			if (existing) {
 				db.query(
 					`UPDATE spans SET parent_span_id = ?, name = ?, kind = ?, status = ?, started_at = ?,
-						ended_at = ?, duration_ms = ?, tool_name = ?, input_summary = ?, exit_code = ?,
+						ended_at = ?, duration_ms = ?, tool_name = ?, input_summary = ?, output_summary = ?, exit_code = ?,
 						output_size = ?, model = ?, input_tokens = ?, output_tokens = ?, cache_read_tokens = ?,
 						cache_create_tokens = ?, cost_usd = ?, attributes = ?, linked_trace_id = ?
 					 WHERE id = ?`,
@@ -332,10 +336,10 @@ export class SqliteTelemetryProvider implements TelemetryProvider {
 			} else {
 				db.query(
 					`INSERT INTO spans (parent_span_id, name, kind, status, started_at, ended_at, duration_ms,
-						tool_name, input_summary, exit_code, output_size, model, input_tokens, output_tokens,
-						cache_read_tokens, cache_create_tokens, cost_usd, attributes, linked_trace_id,
-						id, trace_id, span_id)
-					 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+						tool_name, input_summary, output_summary, exit_code, output_size, model, input_tokens,
+						output_tokens, cache_read_tokens, cache_create_tokens, cost_usd, attributes,
+						linked_trace_id, id, trace_id, span_id)
+					 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				).run(...values, id, m.traceId, m.spanId);
 			}
 
@@ -343,6 +347,16 @@ export class SqliteTelemetryProvider implements TelemetryProvider {
 			if (!row) throw new Error("Failed to upsert span");
 			return row;
 		})();
+	}
+
+	async setTraceTitle(traceId: string, title: string, source: TitleSource): Promise<void> {
+		getDb()
+			.query(
+				`UPDATE traces SET title = $title, title_source = $source
+				 WHERE trace_id = $t AND (title IS NULL OR CASE title_source WHEN 'custom' THEN 3 WHEN 'ai' THEN 2 WHEN 'prompt' THEN 1 ELSE 0 END < $rank
+					OR (CASE title_source WHEN 'custom' THEN 3 WHEN 'ai' THEN 2 WHEN 'prompt' THEN 1 ELSE 0 END = $rank AND $source != 'prompt'))`,
+			)
+			.run({ $t: traceId, $title: title, $source: source, $rank: TITLE_RANK[source] });
 	}
 
 	async getSpanTraceIds(spanId: string): Promise<string[]> {

@@ -21,6 +21,9 @@ export const traceRowSchema = z.object({
 	total_tool_failures: z.number(),
 	summary: z.string().nullable(),
 	last_compressed_at: z.string().nullable(),
+	/** Session title: a custom name, the agent's own title, or the first prompt. */
+	title: z.string().nullable(),
+	title_source: z.enum(["custom", "ai", "prompt"]).nullable(),
 });
 export type TraceRow = z.infer<typeof traceRowSchema>;
 
@@ -47,8 +50,12 @@ export const spanRowSchema = z.object({
 	cost_usd: z.number().nullable(),
 	attributes: z.string().nullable(),
 	linked_trace_id: z.string().nullable(),
+	/** Reply text for `reply` spans, output for `tool` spans (truncated). */
+	output_summary: z.string().nullable(),
 });
 export type SpanRow = z.infer<typeof spanRowSchema>;
+
+export type TitleSource = NonNullable<TraceRow["title_source"]>;
 
 export const traceDetailSchema = z.object({ trace: traceRowSchema, spans: z.array(spanRowSchema) });
 export type TraceDetail = z.infer<typeof traceDetailSchema>;

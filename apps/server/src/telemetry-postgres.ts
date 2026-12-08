@@ -13,6 +13,7 @@ import type {
 	SpanUpdates,
 	StartTraceParams,
 	TelemetryProvider,
+	TitleSource,
 	ToolStats,
 	TraceQueryOpts,
 	TraceRow,
@@ -36,6 +37,12 @@ const BREAKDOWN_COLUMN: Record<BreakdownDimension, string> = {
 	model: "model",
 	project: "project",
 };
+
+const TITLE_RANK: Record<TitleSource, number> = { custom: 3, ai: 2, prompt: 1 };
+
+function titleSource(value: unknown): TitleSource | null {
+	return value === "custom" || value === "ai" || value === "prompt" ? value : null;
+}
 
 export class PostgresTelemetryProvider implements TelemetryProvider {
 	readonly name = "postgres";
@@ -110,6 +117,9 @@ export class PostgresTelemetryProvider implements TelemetryProvider {
 				linked_trace_id TEXT
 			)
 		`;
+		await this.sql`ALTER TABLE spans ADD COLUMN IF NOT EXISTS output_summary TEXT`;
+		await this.sql`ALTER TABLE traces ADD COLUMN IF NOT EXISTS title TEXT`;
+		await this.sql`ALTER TABLE traces ADD COLUMN IF NOT EXISTS title_source TEXT`;
 		await this.sql`CREATE INDEX IF NOT EXISTS idx_spans_trace ON spans(trace_id)`;
 		await this.sql`CREATE INDEX IF NOT EXISTS idx_spans_parent ON spans(parent_span_id)`;
 		await this.sql`CREATE INDEX IF NOT EXISTS idx_spans_kind ON spans(kind)`;
@@ -328,6 +338,7 @@ export class PostgresTelemetryProvider implements TelemetryProvider {
 						kind = ${m.kind}, status = ${status}, started_at = ${m.startedAt},
 						ended_at = ${m.endedAt ?? null}, duration_ms = ${m.durationMs ?? null},
 						tool_name = ${m.toolName ?? null}, input_summary = ${m.inputSummary ?? null},
+						output_summary = ${m.outputSummary ?? null},
 						exit_code = ${m.exitCode ?? null}, output_size = ${m.outputSize ?? null},
 						model = ${m.model ?? null}, input_tokens = ${m.inputTokens ?? null},
 						output_tokens = ${m.outputTokens ?? null}, cache_read_tokens = ${m.cacheReadTokens ?? null},
@@ -337,18 +348,28 @@ export class PostgresTelemetryProvider implements TelemetryProvider {
 					RETURNING *`
 				: await tx<Record<string, unknown>[]>`
 					INSERT INTO spans (id, trace_id, span_id, parent_span_id, name, kind, status, started_at,
-						ended_at, duration_ms, tool_name, input_summary, exit_code, output_size, model,
-						input_tokens, output_tokens, cache_read_tokens, cache_create_tokens, cost_usd,
-						attributes, linked_trace_id)
+						ended_at, duration_ms, tool_name, input_summary, output_summary, exit_code,
+						output_size, model, input_tokens, output_tokens, cache_read_tokens,
+						cache_create_tokens, cost_usd, attributes, linked_trace_id)
 					VALUES (${id}, ${m.traceId}, ${m.spanId}, ${m.parentSpanId ?? null}, ${m.name}, ${m.kind},
 						${status}, ${m.startedAt}, ${m.endedAt ?? null}, ${m.durationMs ?? null},
-						${m.toolName ?? null}, ${m.inputSummary ?? null}, ${m.exitCode ?? null},
+						${m.toolName ?? null}, ${m.inputSummary ?? null}, ${m.outputSummary ?? null},
+						${m.exitCode ?? null},
 						${m.outputSize ?? null}, ${m.model ?? null}, ${m.inputTokens ?? null},
 						${m.outputTokens ?? null}, ${m.cacheReadTokens ?? null}, ${m.cacheCreateTokens ?? null},
 						${m.costUsd ?? null}, ${attrs}::jsonb, ${m.linkedTraceId ?? null})
 					RETURNING *`;
 			return this.normalizeSpan(rows[0] as Record<string, unknown>);
 		});
+	}
+
+	async setTraceTitle(traceId: string, title: string, source: TitleSource): Promise<void> {
+		const rank = TITLE_RANK[source];
+		await this.sql`
+			UPDATE traces SET title = ${title}, title_source = ${source}
+			WHERE trace_id = ${traceId} AND (title IS NULL OR CASE title_source WHEN 'custom' THEN 3 WHEN 'ai' THEN 2 WHEN 'prompt' THEN 1 ELSE 0 END < ${rank}
+				OR (CASE title_source WHEN 'custom' THEN 3 WHEN 'ai' THEN 2 WHEN 'prompt' THEN 1 ELSE 0 END = ${rank} AND ${source} != 'prompt'))
+		`;
 	}
 
 	async getSpanTraceIds(spanId: string): Promise<string[]> {
@@ -732,6 +753,8 @@ export class PostgresTelemetryProvider implements TelemetryProvider {
 			total_tool_calls: Number(row.total_tool_calls ?? 0),
 			total_tool_failures: Number(row.total_tool_failures ?? 0),
 			summary: row.summary ? String(row.summary) : null,
+			title: row.title ? String(row.title) : null,
+			title_source: titleSource(row.title_source),
 			last_compressed_at:
 				row.last_compressed_at instanceof Date
 					? row.last_compressed_at.toISOString()
@@ -763,6 +786,7 @@ export class PostgresTelemetryProvider implements TelemetryProvider {
 			input_summary: row.input_summary ? String(row.input_summary) : null,
 			exit_code: row.exit_code != null ? Number(row.exit_code) : null,
 			output_size: row.output_size != null ? Number(row.output_size) : null,
+			output_summary: row.output_summary != null ? String(row.output_summary) : null,
 			model: row.model ? String(row.model) : null,
 			input_tokens: row.input_tokens != null ? Number(row.input_tokens) : null,
 			output_tokens: row.output_tokens != null ? Number(row.output_tokens) : null,

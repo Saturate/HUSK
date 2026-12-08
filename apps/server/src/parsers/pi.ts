@@ -4,6 +4,7 @@ import { isTransientDbError } from "../db-errors.js";
 import { deterministicSpanId, traceIdForSession } from "../span-ids.js";
 import type { UpsertSpanParams } from "../span-merge.js";
 import { canWriteTrace } from "../trace-ownership.js";
+import { MAX_OUTPUT, outputText, titleFromPrompt } from "./content.js";
 import type { EventParser } from "./index.js";
 import { projectName } from "./project.js";
 
@@ -147,6 +148,24 @@ export const parsePi: EventParser = async (events, { provider, apiKeyId }) => {
 					costUsd: usage?.cost?.total ?? null,
 					attributes: { request_id: turnKey },
 				});
+				const reply = msg.content
+					.flatMap((b) => {
+						const t = textBlock.safeParse(b);
+						return t.success ? [t.data.text] : [];
+					})
+					.join("\n");
+				if (reply.trim()) {
+					await upsert({
+						traceId,
+						spanId: deterministicSpanId(traceId, "reply", line.id ?? `${turnKey}@${ts}`),
+						parentSpanId: turnSpanId,
+						kind: "reply",
+						name: "reply",
+						startedAt: ts,
+						endedAt: ts,
+						outputSummary: reply.slice(0, MAX_OUTPUT),
+					});
+				}
 				for (const block of msg.content) {
 					const call = toolCallBlock.safeParse(block);
 					if (!call.success) continue;
@@ -175,6 +194,7 @@ export const parsePi: EventParser = async (events, { provider, apiKeyId }) => {
 					endedAt: ts,
 					toolName: msg.toolName ?? null,
 					outputSize: JSON.stringify(msg.content).length,
+					outputSummary: outputText(msg.content),
 					status: msg.isError ? "error" : "ok",
 					attributes: { tool_use_id: msg.toolCallId },
 				});
@@ -199,6 +219,7 @@ export const parsePi: EventParser = async (events, { provider, apiKeyId }) => {
 					inputSummary: text.slice(0, MAX_SUMMARY),
 					attributes: { prompt_length: text.length },
 				});
+				await provider.setTraceTitle(traceId, titleFromPrompt(text), "prompt");
 			}
 		} catch (err) {
 			if (isTransientDbError(err)) throw err;

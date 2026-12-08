@@ -29,6 +29,7 @@ const PREFERRED_SOURCE: Partial<Record<MergeField, SpanSource>> = {
 	name: "transcript",
 	parentSpanId: "transcript",
 	inputSummary: "transcript",
+	outputSummary: "transcript",
 	outputSize: "transcript",
 	exitCode: "transcript",
 };
@@ -41,6 +42,7 @@ const ROW_FIELD: Record<MergeField, keyof SpanRow> = {
 	durationMs: "duration_ms",
 	toolName: "tool_name",
 	inputSummary: "input_summary",
+	outputSummary: "output_summary",
 	exitCode: "exit_code",
 	outputSize: "output_size",
 	model: "model",

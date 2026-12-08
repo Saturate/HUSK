@@ -5,6 +5,7 @@ import { isTransientDbError } from "../db-errors.js";
 import { deterministicSpanId, traceIdForSession } from "../span-ids.js";
 import type { UpsertSpanParams } from "../span-merge.js";
 import { canWriteTrace } from "../trace-ownership.js";
+import { MAX_OUTPUT, clampTitle, outputText, titleFromPrompt } from "./content.js";
 import type { EventParser } from "./index.js";
 import { projectName } from "./project.js";
 
@@ -53,6 +54,8 @@ const lineSchema = z.looseObject({
 	requestId: z.string().optional(),
 	promptId: z.string().optional(),
 	gitBranch: z.string().optional(),
+	aiTitle: z.string().optional(),
+	customTitle: z.string().optional(),
 	message: z
 		.looseObject({
 			id: z.string().optional(),
@@ -67,7 +70,6 @@ const lineSchema = z.looseObject({
 type Line = z.infer<typeof lineSchema>;
 
 const MAX_SUMMARY = 2000;
-
 function summarizeToolInput(input: unknown): string | null {
 	if (input === null || input === undefined) return null;
 	if (typeof input === "object" && !Array.isArray(input)) {
@@ -113,6 +115,9 @@ export const parseClaudeCode: EventParser = async (events, { provider, apiKeyId 
 	const allowed = new Map<string, boolean>();
 	const touched = new Set<string>();
 	const subagents = new Map<string, SubagentWindow>();
+	// Title lines carry no timestamp; they are applied once the batch has
+	// created the trace, in file order (Claude Code keeps the last of each).
+	const titles: { traceId: string; title: string; source: "custom" | "ai" }[] = [];
 	let spans = 0;
 	let failed = 0;
 
@@ -129,6 +134,17 @@ export const parseClaudeCode: EventParser = async (events, { provider, apiKeyId 
 				if (!parsed.success) continue;
 				line = parsed.data;
 			} catch {
+				continue;
+			}
+			if (line.sessionId && (line.type === "custom-title" || line.type === "ai-title")) {
+				const title = clampTitle(line.customTitle ?? line.aiTitle ?? "");
+				if (title) {
+					titles.push({
+						traceId: traceIdForSession(line.sessionId),
+						title,
+						source: line.type === "custom-title" ? "custom" : "ai",
+					});
+				}
 				continue;
 			}
 			if (!line.sessionId || !line.timestamp) continue;
@@ -213,6 +229,19 @@ export const parseClaudeCode: EventParser = async (events, { provider, apiKeyId 
 				});
 
 				for (const block of content) {
+					const text = textBlock.safeParse(block);
+					if (text.success && text.data.text.trim()) {
+						await upsert({
+							traceId,
+							spanId: deterministicSpanId(traceId, "reply", line.uuid ?? `${line.requestId}@${ts}`),
+							parentSpanId: turnSpanId,
+							kind: "reply",
+							name: "reply",
+							startedAt: ts,
+							endedAt: ts,
+							outputSummary: text.data.text.slice(0, MAX_OUTPUT),
+						});
+					}
 					const tool = toolUseBlock.safeParse(block);
 					if (!tool.success) continue;
 					await upsert({
@@ -245,6 +274,7 @@ export const parseClaudeCode: EventParser = async (events, { provider, apiKeyId 
 						startedAt: ts,
 						endedAt: ts,
 						outputSize: size,
+						outputSummary: outputText(result.data.content),
 						status: result.data.is_error ? "error" : "ok",
 						attributes: { tool_use_id: result.data.tool_use_id },
 					});
@@ -263,6 +293,7 @@ export const parseClaudeCode: EventParser = async (events, { provider, apiKeyId 
 							inputSummary: text.slice(0, MAX_SUMMARY),
 							attributes: { prompt_id: line.promptId, prompt_length: text.length },
 						});
+						await provider.setTraceTitle(traceId, titleFromPrompt(text), "prompt");
 					}
 				}
 				continue;
@@ -302,6 +333,14 @@ export const parseClaudeCode: EventParser = async (events, { provider, apiKeyId 
 			inputSummary: w.prompt?.slice(0, MAX_SUMMARY) ?? null,
 			attributes: { agent_id: w.agentId },
 		});
+	}
+
+	for (const t of titles) {
+		if (!allowed.has(t.traceId)) {
+			const existing = await provider.getTrace(t.traceId);
+			allowed.set(t.traceId, existing !== null && canWriteTrace(existing, apiKeyId));
+		}
+		if (allowed.get(t.traceId)) await provider.setTraceTitle(t.traceId, t.title, t.source);
 	}
 
 	for (const traceId of touched) await provider.recomputeTraceTotals(traceId);

@@ -15,6 +15,7 @@ import type {
 	SpanUpdates,
 	StartTraceParams,
 	TelemetryProvider,
+	TitleSource,
 	ToolStats,
 	TraceQueryOpts,
 	TraceRow,
@@ -176,6 +177,10 @@ export class OtlpTelemetryProvider implements TelemetryProvider {
 
 	recomputeTraceTotals(traceId: string): Promise<void> {
 		return this.sqlite.recomputeTraceTotals(traceId);
+	}
+
+	setTraceTitle(traceId: string, title: string, source: TitleSource): Promise<void> {
+		return this.sqlite.setTraceTitle(traceId, title, source);
 	}
 
 	getSpanTraceIds(spanId: string): Promise<string[]> {

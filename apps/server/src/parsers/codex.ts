@@ -5,6 +5,7 @@ import { recordRateLimit, windowForMinutes } from "../rate-limits.js";
 import { deterministicSpanId, traceIdForSession } from "../span-ids.js";
 import type { UpsertSpanParams } from "../span-merge.js";
 import { canWriteTrace } from "../trace-ownership.js";
+import { MAX_OUTPUT, outputText, titleFromPrompt } from "./content.js";
 import type { EventParser } from "./index.js";
 import { projectName } from "./project.js";
 
@@ -182,15 +183,19 @@ export const parseCodex: EventParser = async (events, { provider, apiKeyId }) =>
 				// still without a parent belong to this response, even when they
 				// came in an earlier batch.
 				const turnSpanId = deterministicSpanId(traceId, "turn", rec.data.response_id);
-				for (const tool of await provider.getSpansForTrace(traceId, "tool")) {
-					if (tool.parent_span_id !== null || tool.started_at > ts) continue;
+				const pending = [
+					...(await provider.getSpansForTrace(traceId, "tool")),
+					...(await provider.getSpansForTrace(traceId, "reply")),
+				];
+				for (const span of pending) {
+					if (span.parent_span_id !== null || span.started_at > ts) continue;
 					await upsert({
 						traceId,
-						spanId: tool.span_id,
+						spanId: span.span_id,
 						parentSpanId: turnSpanId,
-						kind: "tool",
-						name: tool.name,
-						startedAt: tool.started_at,
+						kind: span.kind === "reply" ? "reply" : "tool",
+						name: span.name,
+						startedAt: span.started_at,
 					});
 				}
 				continue;
@@ -226,12 +231,30 @@ export const parseCodex: EventParser = async (events, { provider, apiKeyId }) =>
 					startedAt: ts,
 					endedAt: ts,
 					outputSize: JSON.stringify(output.data.output ?? "").length,
+					outputSummary: outputText(output.data.output),
 					attributes: { tool_use_id: output.data.call_id },
 				});
 				continue;
 			}
 
 			const msg = message.safeParse(payload);
+			if (msg.success && msg.data.role === "assistant") {
+				const text = msg.data.content
+					.flatMap((c) => (c.type === "output_text" && c.text ? [c.text] : []))
+					.join("\n");
+				if (text.trim()) {
+					await upsert({
+						traceId,
+						spanId: deterministicSpanId(traceId, "reply", msg.data.id ?? `${event.offset}`),
+						kind: "reply",
+						name: "reply",
+						startedAt: ts,
+						endedAt: ts,
+						outputSummary: text.slice(0, MAX_OUTPUT),
+					});
+				}
+				continue;
+			}
 			if (msg.success && msg.data.role === "user") {
 				const text = msg.data.content
 					.flatMap((c) => (c.type === "input_text" && c.text ? [c.text] : []))
@@ -248,6 +271,7 @@ export const parseCodex: EventParser = async (events, { provider, apiKeyId }) =>
 					inputSummary: text.slice(0, MAX_SUMMARY),
 					attributes: { prompt_length: text.length },
 				});
+				await provider.setTraceTitle(traceId, titleFromPrompt(text), "prompt");
 			}
 		} catch (err) {
 			if (isTransientDbError(err)) throw err;

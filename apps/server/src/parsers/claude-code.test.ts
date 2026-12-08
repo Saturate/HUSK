@@ -372,3 +372,113 @@ describe("Claude Code transcript parser", () => {
 		expect(await telemetry.getTrace(traceId)).toEqual(before);
 	});
 });
+
+describe("session content for the chat and list views", () => {
+	function sendLines(lines: unknown[], firstOffset = 0) {
+		return testApp.request("/telemetry/ingest/events", {
+			method: "POST",
+			headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+			body: JSON.stringify({
+				host: "laptop",
+				events: lines.map((line, i) => ({
+					source: "claude-code",
+					file: `projects/-Users-me-code-app/${SESSION}.jsonl`,
+					offset: (firstOffset + i) * 1000,
+					project: { cwd: "/Users/me/code/app", git_remote: "me/app" },
+					line: JSON.stringify(line),
+				})),
+			}),
+		});
+	}
+
+	const prompt = base("2025-12-02T09:00:00.000Z", {
+		type: "user",
+		promptId: "p9",
+		message: { role: "user", content: "why does the login test fail?" },
+	});
+	const thinking = base("2025-12-02T09:00:01.000Z", {
+		type: "assistant",
+		requestId: "req_9",
+		message: {
+			id: "m9",
+			model: MODEL,
+			content: [{ type: "thinking", thinking: "hmm" }],
+			usage: usage(1, 1),
+		},
+	});
+	const reply = base("2025-12-02T09:00:02.000Z", {
+		type: "assistant",
+		requestId: "req_9",
+		message: {
+			id: "m9",
+			model: MODEL,
+			content: [{ type: "text", text: "Let me run it." }],
+			usage: usage(1, 1),
+		},
+	});
+	const call = base("2025-12-02T09:00:03.000Z", {
+		type: "assistant",
+		requestId: "req_9",
+		message: {
+			id: "m9",
+			model: MODEL,
+			content: [
+				{ type: "tool_use", id: "toolu_9", name: "Bash", input: { command: "bun test login" } },
+			],
+			usage: usage(1, 1),
+		},
+	});
+	const result = base("2025-12-02T09:00:05.000Z", {
+		type: "user",
+		message: {
+			role: "user",
+			content: [
+				{
+					type: "tool_result",
+					tool_use_id: "toolu_9",
+					is_error: true,
+					content: [{ type: "text", text: "1 fail: expected 200, got 401" }],
+				},
+			],
+		},
+	});
+
+	test("reply text becomes reply spans under the turn; thinking does not", async () => {
+		await sendLines([prompt, thinking, reply, call, result]);
+		const spans = await telemetry.getSpansForTrace(traceId);
+		const turnId = deterministicSpanId(traceId, "turn", "req_9");
+		const replies = spans.filter((s) => s.kind === "reply");
+		expect(replies.map((s) => s.output_summary)).toEqual(["Let me run it."]);
+		expect(replies[0]?.parent_span_id).toBe(turnId);
+		const tool = spans.find((s) => s.span_id === deterministicSpanId(traceId, "tool", "toolu_9"));
+		expect(tool?.output_summary).toBe("1 fail: expected 200, got 401");
+		expect(tool?.status).toBe("error");
+	});
+
+	test("the first prompt titles the session until the agent names it; a rename wins", async () => {
+		await sendLines([prompt]);
+		expect((await telemetry.getTrace(traceId))?.title).toBe("why does the login test fail?");
+
+		const later = base("2025-12-02T09:10:00.000Z", {
+			type: "user",
+			promptId: "p10",
+			message: { role: "user", content: "a later prompt" },
+		});
+		await sendLines(
+			[later, { type: "ai-title", sessionId: SESSION, aiTitle: "Fix login test" }],
+			1,
+		);
+		let trace = await telemetry.getTrace(traceId);
+		expect([trace?.title, trace?.title_source]).toEqual(["Fix login test", "ai"]);
+
+		await sendLines(
+			[
+				{ type: "custom-title", sessionId: SESSION, customTitle: "Login flake" },
+				{ type: "ai-title", sessionId: SESSION, aiTitle: "Something newer" },
+			],
+			3,
+		);
+		trace = await telemetry.getTrace(traceId);
+		expect([trace?.title, trace?.title_source]).toEqual(["Login flake", "custom"]);
+	});
+});

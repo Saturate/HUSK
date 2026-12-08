@@ -4,6 +4,7 @@ import { isTransientDbError } from "../db-errors.js";
 import { deterministicSpanId, traceIdForSession } from "../span-ids.js";
 import type { UpsertSpanParams } from "../span-merge.js";
 import { canWriteTrace } from "../trace-ownership.js";
+import { MAX_OUTPUT, outputText, titleFromPrompt } from "./content.js";
 import type { EventParser } from "./index.js";
 import { projectName } from "./project.js";
 
@@ -45,11 +46,18 @@ const toolBlock = z.looseObject({
 	type: z.literal("tool"),
 	id: z.string(),
 	name: z.string(),
-	state: z.looseObject({ status: z.string().optional(), input: z.unknown() }).optional(),
+	state: z
+		.looseObject({
+			status: z.string().optional(),
+			input: z.unknown(),
+			output: z.unknown().optional(),
+		})
+		.optional(),
 	time: z.looseObject({ created: millis, completed: millis }).optional(),
 });
 
 const userSchema = z.looseObject({ text: z.string().optional() });
+const textBlock = z.looseObject({ type: z.literal("text"), text: z.string() });
 
 const MAX_SUMMARY = 2000;
 
@@ -122,6 +130,7 @@ export const parseOpenCode: EventParser = async (events, { provider, apiKeyId })
 					inputSummary: text.slice(0, MAX_SUMMARY),
 					attributes: { prompt_length: text.length },
 				});
+				await provider.setTraceTitle(traceId, titleFromPrompt(text), "prompt");
 				continue;
 			}
 
@@ -162,6 +171,25 @@ export const parseOpenCode: EventParser = async (events, { provider, apiKeyId })
 				attributes: { request_id: row.id, provider: a.model?.providerID },
 			});
 
+			const replyText = a.content
+				.flatMap((b) => {
+					const t = textBlock.safeParse(b);
+					return t.success ? [t.data.text] : [];
+				})
+				.join("\n");
+			if (replyText.trim()) {
+				await upsert({
+					traceId,
+					spanId: deterministicSpanId(traceId, "reply", row.id),
+					parentSpanId: turnSpanId,
+					kind: "reply",
+					name: "reply",
+					startedAt: iso(a.time?.created, row.time_created),
+					endedAt: done ? iso(a.time?.completed, row.time_created) : null,
+					outputSummary: replyText.slice(0, MAX_OUTPUT),
+				});
+			}
+
 			for (const block of a.content) {
 				const tool = toolBlock.safeParse(block);
 				if (!tool.success) continue;
@@ -177,6 +205,7 @@ export const parseOpenCode: EventParser = async (events, { provider, apiKeyId })
 					endedAt: finished ? iso(tool.data.time?.completed, row.time_created) : null,
 					toolName: tool.data.name,
 					inputSummary: summarizeInput(tool.data.state?.input),
+					outputSummary: outputText(tool.data.state?.output),
 					// Only completed calls succeeded; cut-off ones never produced output.
 					status: status === "completed" ? "ok" : "error",
 					attributes: { tool_use_id: tool.data.id },

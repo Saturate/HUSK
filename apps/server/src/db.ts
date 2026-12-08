@@ -336,6 +336,13 @@ export function initDb(path?: string): Database {
 	if (!spanCols.some((c) => c.name === "linked_trace_id")) {
 		db.run("ALTER TABLE spans ADD COLUMN linked_trace_id TEXT");
 	}
+	if (!spanCols.some((c) => c.name === "output_summary")) {
+		db.run("ALTER TABLE spans ADD COLUMN output_summary TEXT");
+	}
+	if (!traceCols.some((c) => c.name === "title")) {
+		db.run("ALTER TABLE traces ADD COLUMN title TEXT");
+		db.run("ALTER TABLE traces ADD COLUMN title_source TEXT");
+	}
 
 	// One row per streamed source file (or SQLite table) per collector host.
 	// last_offset is the dedupe cursor: collectors send each stream in order,

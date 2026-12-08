@@ -3,6 +3,7 @@ import type {
 	BreakdownDimension,
 	DailyBreakdownRow,
 	SpanRow,
+	TitleSource,
 	TraceRow,
 } from "@husk/contracts";
 import { getLogger } from "@logtape/logtape";
@@ -25,6 +26,7 @@ export const SPAN_KINDS = [
 	"batch",
 	"skill",
 	"prompt",
+	"reply",
 ] as const;
 export type SpanKind = (typeof SPAN_KINDS)[number];
 
@@ -62,6 +64,7 @@ export interface CreateSpanParams {
 	durationMs?: number | null;
 	toolName?: string | null;
 	inputSummary?: string | null;
+	outputSummary?: string | null;
 	exitCode?: number | null;
 	outputSize?: number | null;
 	model?: string | null;
@@ -102,6 +105,7 @@ export type {
 	BreakdownDimension,
 	DailyBreakdownRow,
 	SpanRow,
+	TitleSource,
 	TraceRow,
 } from "@husk/contracts";
 
@@ -190,6 +194,8 @@ export interface TelemetryProvider {
 	recomputeTraceTotals(traceId: string): Promise<void>;
 	/** Traces containing a span with this span_id (span IDs are only unique per trace). */
 	getSpanTraceIds(spanId: string): Promise<string[]>;
+	/** Set the title unless a higher-ranked one is already there (custom > ai > prompt). */
+	setTraceTitle(traceId: string, title: string, source: TitleSource): Promise<void>;
 	/** End active traces whose last activity is before `cutoff`. Returns how many. */
 	endIdleTraces(cutoff: string): Promise<number>;
 
