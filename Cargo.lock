@@ -1596,12 +1596,14 @@ name = "husk-desktop"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "husk-collector",
  "reqwest",
  "serde",
  "serde_json",
  "tauri",
  "tauri-build",
  "tempfile",
+ "toml 1.2.3+spec-1.1.0",
 ]
 
 [[package]]

@@ -2,6 +2,7 @@
 //! connection to a HUSK server. The web view calls the server through the
 //! `api` command, which adds the API key, so the key never reaches it.
 
+mod collector;
 mod settings;
 
 use std::path::PathBuf;
@@ -114,7 +115,10 @@ async fn connect(
 }
 
 #[tauri::command]
+/// Forget the server and stop the collector, which would otherwise keep
+/// shipping to it.
 fn disconnect(state: State<'_, AppState>) -> Result<SettingsView, String> {
+    collector::uninstall().map_err(|e| format!("Could not stop the collector: {e:#}"))?;
     settings::forget(&state.home).map_err(|e| format!("{e:#}"))?;
     *lock(&state) = None;
     Ok(SettingsView::of(None))
@@ -159,6 +163,87 @@ async fn api(
     Ok(ApiResponse { status, body })
 }
 
+/// Run blocking work (file scans, launchctl) off the main thread.
+async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+async fn collector_status(state: State<'_, AppState>) -> Result<collector::Status, String> {
+    let home = state.home.clone();
+    blocking(move || collector::status(&home)).await
+}
+
+#[tauri::command]
+async fn collector_install(state: State<'_, AppState>) -> Result<collector::Status, String> {
+    let home = state.home.clone();
+    blocking(move || {
+        collector::install(&home)?;
+        collector::status(&home)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn collector_set_tool(
+    state: State<'_, AppState>,
+    name: String,
+    enabled: bool,
+) -> Result<collector::Status, String> {
+    let home = state.home.clone();
+    blocking(move || {
+        collector::set_tool(&home, &name, enabled)?;
+        collector::status(&home)
+    })
+    .await
+}
+
+#[derive(Serialize)]
+struct ClaudeSettingsView {
+    changes: Vec<String>,
+    other_endpoint: Option<String>,
+    short_retention: Option<i64>,
+    path: PathBuf,
+    backup: Option<PathBuf>,
+}
+
+/// The Claude Code settings changes for these answers; written when `apply`.
+#[tauri::command]
+async fn claude_settings(
+    state: State<'_, AppState>,
+    replace_endpoint: bool,
+    keep_transcripts: bool,
+    apply: bool,
+) -> Result<ClaudeSettingsView, String> {
+    let home = state.home.clone();
+    blocking(move || {
+        use husk_collector::claude_settings as cs;
+        let choices = cs::Choices {
+            replace_endpoint,
+            keep_transcripts,
+        };
+        let plan = cs::plan_for_this_machine(&collector::installed_binary(&home), choices)?;
+        let backup = if apply && !plan.changes.is_empty() {
+            cs::apply(&plan)?
+        } else {
+            None
+        };
+        Ok(ClaudeSettingsView {
+            changes: if apply { Vec::new() } else { plan.changes },
+            other_endpoint: plan.other_endpoint,
+            short_retention: plan.short_retention,
+            path: plan.path,
+            backup,
+        })
+    })
+    .await
+}
+
 fn show_main(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
@@ -185,7 +270,11 @@ pub fn run() {
             get_settings,
             connect,
             disconnect,
-            api
+            api,
+            collector_status,
+            collector_install,
+            collector_set_tool,
+            claude_settings
         ])
         .setup(|app| {
             // A menu-bar app: no Dock icon; the window opens from the tray.

@@ -7,6 +7,36 @@ export interface Settings {
 	url: string | null;
 }
 
+export interface Tool {
+	name: string;
+	label: string;
+	detected: boolean;
+	enabled: boolean;
+	files: number;
+	files_pending: number;
+}
+
+export interface CollectorStatus {
+	installed: boolean;
+	running: boolean;
+	tools: Tool[];
+	spool_bytes: number;
+	log_path: string;
+}
+
+export interface ClaudeSettings {
+	changes: string[];
+	other_endpoint: string | null;
+	short_retention: number | null;
+	path: string;
+	backup: string | null;
+}
+
+export interface ClaudeChoices {
+	replaceEndpoint: boolean;
+	keepTranscripts: boolean;
+}
+
 interface ApiResponse {
 	status: number;
 	body: string;
@@ -16,6 +46,12 @@ export const backend = {
 	settings: () => invoke<Settings>("get_settings"),
 	connect: (url: string, apiKey: string) => invoke<Settings>("connect", { url, apiKey }),
 	disconnect: () => invoke<Settings>("disconnect"),
+	collectorStatus: () => invoke<CollectorStatus>("collector_status"),
+	installCollector: () => invoke<CollectorStatus>("collector_install"),
+	setTool: (name: string, enabled: boolean) =>
+		invoke<CollectorStatus>("collector_set_tool", { name, enabled }),
+	claudeSettings: (choices: ClaudeChoices, apply: boolean) =>
+		invoke<ClaudeSettings>("claude_settings", { ...choices, apply }),
 };
 
 /**

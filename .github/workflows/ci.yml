@@ -101,10 +101,6 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      # The app embeds the built frontend at compile time.
-      - name: Build frontend
-        run: bun run build --filter=@husk/desktop
-
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -112,6 +108,14 @@ jobs:
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
+
+      # The app compiles in the built frontend and the bundled collector.
+      - name: Build bundled collector
+        working-directory: apps/desktop
+        run: bun run sidecar
+
+      - name: Build frontend
+        run: bun run build --filter=@husk/desktop
 
       - name: Clippy
         run: cargo clippy --all-targets -p husk-desktop -- -D warnings
