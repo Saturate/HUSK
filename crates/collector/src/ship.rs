@@ -46,7 +46,7 @@ enum Attempt {
 
 #[derive(Serialize)]
 pub struct BlobItem {
-    pub source: &'static str,
+    pub source: String,
     pub path: String,
     pub sha256: String,
     pub size: u64,
@@ -138,7 +138,7 @@ impl Shipper {
             self.server_url, item.sha256
         ))?;
         url.query_pairs_mut()
-            .append_pair("source", item.source)
+            .append_pair("source", &item.source)
             .append_pair("host", &self.host)
             .append_pair("path", &item.path);
         self.with_retry(|| {

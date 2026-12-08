@@ -27,6 +27,8 @@ pub struct Summary {
     /// Lines this target's repository filters left out (not sent, cursor moved on).
     pub lines_filtered: u64,
     pub batches: u64,
+    /// Lines too large for an event batch, stored as blobs instead.
+    pub lines_stored_as_blobs: u64,
     pub blobs_seen: u64,
     pub blobs_uploaded: u64,
     /// Blobs over `MAX_BLOB_BYTES` (counted, never sent).
@@ -168,8 +170,21 @@ impl<'a> Collector<'a> {
                     if read.next_offset == stream.offset {
                         break;
                     }
-                    stream.skipped_lines += read.skipped;
-                    summary.lines_skipped += read.skipped;
+                    for (offset, bytes) in &read.oversized {
+                        if !self
+                            .store_line_as_blob(
+                                source.name(),
+                                &file_id,
+                                *offset,
+                                bytes,
+                                opts,
+                                &mut summary,
+                            )
+                            .await?
+                        {
+                            stream.skipped_lines += 1;
+                        }
+                    }
 
                     for line in read.lines {
                         let hint = source.hint(&line.text);
@@ -200,8 +215,19 @@ impl<'a> Collector<'a> {
                         // and the server refuses bodies over 16 MB for good.
                         let size = serde_json::to_vec(&event)?.len() + 1;
                         if size > MAX_EVENT_BYTES {
-                            stream.skipped_lines += 1;
-                            summary.lines_skipped += 1;
+                            if !self
+                                .store_line_as_blob(
+                                    source.name(),
+                                    &file_id,
+                                    event.offset,
+                                    event.line.as_bytes(),
+                                    opts,
+                                    &mut summary,
+                                )
+                                .await?
+                            {
+                                stream.skipped_lines += 1;
+                            }
                             continue;
                         }
                         if batch.bytes + size > self.cfg.max_batch_bytes && !batch.events.is_empty()
@@ -235,6 +261,45 @@ impl<'a> Collector<'a> {
             self.pass_blobs(files, state, opts, &mut summary).await?;
         }
         Ok(summary)
+    }
+
+    /// A line too large for an event batch goes up as a blob
+    /// (`<source>-line`, path `<file>#<offset>`), so it is kept even though no
+    /// parser reads it. Upload errors fail the pass before cursors move, so the
+    /// line is retried. Returns false when the line can't be stored at all:
+    /// over the blob size cap, or for a target that filters by repository.
+    async fn store_line_as_blob(
+        &self,
+        source: &str,
+        file_id: &str,
+        offset: u64,
+        bytes: &[u8],
+        opts: &PassOptions,
+        summary: &mut Summary,
+    ) -> Result<bool> {
+        if bytes.len() as u64 > MAX_BLOB_BYTES || !self.target.accepts_project(None) {
+            summary.lines_skipped += 1;
+            return Ok(false);
+        }
+        summary.lines_stored_as_blobs += 1;
+        if opts.dry_run {
+            return Ok(true);
+        }
+        let item = BlobItem {
+            source: format!("{source}-line"),
+            path: format!("{file_id}#{offset}"),
+            sha256: sha256_hex(bytes),
+            size: bytes.len() as u64,
+        };
+        if !self
+            .shipper
+            .missing_blobs(std::slice::from_ref(&item))
+            .await?
+            .is_empty()
+        {
+            self.shipper.upload_blob(&item, bytes.to_vec()).await?;
+        }
+        Ok(true)
     }
 
     /// Upload whole files whose size or mtime changed since the last pass,
@@ -303,7 +368,7 @@ impl<'a> Collector<'a> {
             let items: Vec<BlobItem> = chunk
                 .iter()
                 .map(|(file, _, blob)| BlobItem {
-                    source: file.source,
+                    source: file.source.to_string(),
                     path: file.rel.clone(),
                     sha256: blob.sha256.clone(),
                     size: blob.size,
@@ -394,8 +459,19 @@ impl<'a> Collector<'a> {
                     };
                     let size = serde_json::to_vec(&event)?.len() + 1;
                     if size > MAX_EVENT_BYTES {
-                        stream.skipped_lines += 1;
-                        summary.lines_skipped += 1;
+                        if !self
+                            .store_line_as_blob(
+                                oc.name(),
+                                &file_id,
+                                event.offset,
+                                event.line.as_bytes(),
+                                opts,
+                                summary,
+                            )
+                            .await?
+                        {
+                            stream.skipped_lines += 1;
+                        }
                         stream.offset = row.offset + 1;
                         continue;
                     }

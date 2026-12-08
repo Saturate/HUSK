@@ -152,7 +152,7 @@ async fn run(cli: Cli) -> Result<()> {
                     .await
                     .with_context(|| format!("target {}", target.name))?;
                 println!(
-                    "{}: {} files ({} with new data), {} lines {}, {} accepted, {} filtered, {} skipped (too large), {} batches; {} side files, {} uploaded, {} too large",
+                    "{}: {} files ({} with new data), {} lines {}, {} accepted, {} filtered, {} kept as blobs (too large to batch), {} skipped (over 32 MB), {} batches; {} side files, {} uploaded, {} too large",
                     target.name,
                     summary.files_seen,
                     summary.files_with_new_data,
@@ -160,6 +160,7 @@ async fn run(cli: Cli) -> Result<()> {
                     if dry_run { "would be sent" } else { "sent" },
                     summary.lines_accepted,
                     summary.lines_filtered,
+                    summary.lines_stored_as_blobs,
                     summary.lines_skipped,
                     summary.batches,
                     summary.blobs_seen,

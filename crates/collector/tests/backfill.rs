@@ -4,9 +4,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use axum::body::Bytes;
+use axum::extract::RawQuery;
 use axum::extract::State as AxState;
 use axum::http::StatusCode;
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use serde_json::{Value, json};
 
@@ -19,6 +21,8 @@ use husk_collector::sources;
 #[derive(Default)]
 struct Stub {
     batches: Vec<Value>,
+    /// (query string, body length) of each blob upload.
+    blob_uploads: Vec<(String, usize)>,
     /// Status codes to answer before succeeding.
     failures: Vec<StatusCode>,
 }
@@ -42,10 +46,35 @@ async fn ingest(
     )
 }
 
+async fn blob_check(Json(body): Json<Value>) -> Json<Value> {
+    let missing: Vec<Value> = body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["sha256"].clone())
+        .collect();
+    Json(json!({ "missing": missing }))
+}
+
+async fn blob_upload(
+    AxState(stub): AxState<Shared>,
+    RawQuery(q): RawQuery,
+    body: Bytes,
+) -> StatusCode {
+    stub.lock()
+        .unwrap()
+        .blob_uploads
+        .push((q.unwrap_or_default(), body.len()));
+    StatusCode::CREATED
+}
+
 async fn start_stub() -> (String, Shared) {
     let shared: Shared = Arc::default();
     let app = Router::new()
         .route("/telemetry/ingest/events", post(ingest))
+        .route("/telemetry/ingest/blobs/check", post(blob_check))
+        .route("/telemetry/ingest/blobs/{sha}", put(blob_upload))
+        .layer(axum::extract::DefaultBodyLimit::disable())
         .route("/health", get(|| async { "ok" }))
         .with_state(shared.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -405,7 +434,7 @@ async fn no_batch_exceeds_the_cap_except_a_single_oversized_line() {
 }
 
 #[tokio::test]
-async fn a_line_that_encodes_too_large_is_skipped_not_fatal() {
+async fn a_line_too_large_to_batch_is_kept_as_a_blob() {
     let (url, stub) = start_stub().await;
     let e = env(&url);
     let main = e.claude.join("projects/-Users-me-app/s1.jsonl");
@@ -418,7 +447,15 @@ async fn a_line_that_encodes_too_large_is_skipped_not_fatal() {
     std::fs::write(&main, bytes).unwrap();
 
     let summary = run_pass(&e.cfg).await.unwrap();
-    assert_eq!(summary.lines_skipped, 1);
+    assert_eq!(summary.lines_skipped, 0);
+    assert_eq!(summary.lines_stored_as_blobs, 1);
+    let uploads = stub.lock().unwrap().blob_uploads.clone();
+    assert_eq!(uploads.len(), 1);
+    let (query, len) = &uploads[0];
+    assert!(query.contains("source=claude-code-line"), "{query}");
+    let offset = line(1).len() + 1;
+    assert!(query.contains(&format!("s1.jsonl%23{offset}")), "{query}");
+    assert_eq!(*len, 3 * 1024 * 1024);
     let ns: Vec<_> = sent_events(&stub)
         .iter()
         .map(|ev| serde_json::from_str::<Value>(ev["line"].as_str().unwrap()).unwrap()["n"].clone())

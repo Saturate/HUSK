@@ -83,6 +83,8 @@ pub struct ReadResult {
     /// Offset after the last complete line read (including skipped ones).
     pub next_offset: u64,
     pub skipped: u64,
+    /// Lines over `max_line`, with their offsets, for storing another way.
+    pub oversized: Vec<(u64, Vec<u8>)>,
     /// Encoded cost of the returned lines (see `encoded_cost`).
     pub cost: usize,
 }
@@ -97,7 +99,7 @@ pub fn encoded_cost(content: &[u8], per_line_overhead: usize) -> usize {
 /// cost reaches `budget` or `max_lines` lines are read (always at least one line, so a batch overshoots by
 /// at most one line). A trailing line without a newline is still being
 /// written and is left for the next read. Lines longer than `max_line` are
-/// skipped but still advance the offset.
+/// returned in `oversized` instead of `lines` and still advance the offset.
 pub fn read_lines(
     path: &Path,
     start: u64,
@@ -114,6 +116,7 @@ pub fn read_lines(
     let mut offset = start;
     let mut used = 0usize;
     let mut skipped = 0u64;
+    let mut oversized = Vec::new();
     let mut buf = Vec::new();
 
     while used < budget && lines.len() < max_lines {
@@ -131,6 +134,7 @@ pub fn read_lines(
         }
         if content.len() > max_line {
             skipped += 1;
+            oversized.push((line_start, content.to_vec()));
             continue;
         }
         used += encoded_cost(content, per_line_overhead);
@@ -144,6 +148,7 @@ pub fn read_lines(
         lines,
         next_offset: offset,
         skipped,
+        oversized,
         cost: used,
     })
 }
@@ -195,12 +200,13 @@ mod tests {
     }
 
     #[test]
-    fn skips_oversized_lines_but_moves_past_them() {
+    fn hands_back_oversized_lines_separately_and_moves_past_them() {
         let f = file_with("small\nthis-line-is-too-long\nok\n");
         let r = read_lines(f.path(), 0, 1 << 20, usize::MAX, 10, 0).unwrap();
         let texts: Vec<_> = r.lines.iter().map(|l| l.text.as_str()).collect();
         assert_eq!(texts, ["small", "ok"]);
         assert_eq!(r.skipped, 1);
+        assert_eq!(r.oversized, [(6, b"this-line-is-too-long".to_vec())]);
         assert_eq!(r.next_offset, 31);
     }
 
