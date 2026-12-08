@@ -13,6 +13,7 @@ import { formatCost, formatTokens } from "../lib/format";
 export function TraceDetailPage() {
 	const { traceId } = useParams<{ traceId: string }>();
 	const [selectedSpanId, setSelectedSpanId] = useState<string | null>(null);
+	const [showNotifications, setShowNotifications] = useState(false);
 
 	const query = useQuery({
 		queryKey: ["trace-detail", traceId],
@@ -41,7 +42,12 @@ export function TraceDetailPage() {
 		);
 	}
 
-	const { trace, spans } = query.data;
+	const { trace, spans: allSpans } = query.data;
+	// Claude Code's OTel export adds dozens of startup notices (hooks
+	// registered, plugins loaded, MCP connections) per session; they are kept
+	// but hidden unless asked for.
+	const notificationCount = allSpans.filter((s) => s.kind === "notification").length;
+	const spans = showNotifications ? allSpans : allSpans.filter((s) => s.kind !== "notification");
 	const selectedSpan = selectedSpanId
 		? (spans.find((s: SpanRow) => s.span_id === selectedSpanId) ?? null)
 		: null;
@@ -72,6 +78,15 @@ export function TraceDetailPage() {
 						out
 					</span>
 					<span className="text-sm text-muted-foreground">{trace.total_turns} turns</span>
+					{notificationCount > 0 && (
+						<Button
+							variant="ghost"
+							size="sm"
+							onClick={() => setShowNotifications(!showNotifications)}
+						>
+							{showNotifications ? "Hide" : "Show"} {notificationCount} notifications
+						</Button>
+					)}
 					<span className="text-sm text-muted-foreground">
 						{new Date(trace.started_at).toLocaleString()}
 					</span>

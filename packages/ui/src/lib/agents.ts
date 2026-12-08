@@ -25,6 +25,8 @@ const SOURCE_LABELS: Record<string, string> = {
 };
 
 export function sourceLabel(source: string): string {
+	const base = source.endsWith("-line") ? source.slice(0, -"-line".length) : null;
+	if (base !== null && SOURCE_LABELS[base]) return `${SOURCE_LABELS[base]}, oversized lines`;
 	return SOURCE_LABELS[source] ?? source;
 }
 
