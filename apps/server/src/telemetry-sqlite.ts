@@ -1,4 +1,11 @@
 import { getDb } from "./db.js";
+import {
+	SESSION_STATS_COLUMNS,
+	type SessionStatsRow,
+	type TraceTimes,
+	escapeLike,
+	toSessionStats,
+} from "./session-stats.js";
 import { type UpsertSpanParams, mergeSpan } from "./span-merge.js";
 import type {
 	AgentCount,
@@ -9,6 +16,7 @@ import type {
 	DateRangeOpts,
 	ModelCost,
 	ProjectCost,
+	SessionStats,
 	SpanKind,
 	SpanRow,
 	SpanUpdates,
@@ -359,6 +367,25 @@ export class SqliteTelemetryProvider implements TelemetryProvider {
 			.run({ $t: traceId, $title: title, $source: source, $rank: TITLE_RANK[source] });
 	}
 
+	async sessionStats(traceIds: string[]): Promise<SessionStats[]> {
+		if (traceIds.length === 0) return [];
+		const marks = traceIds.map(() => "?").join(", ");
+		const db = getDb();
+		const rows = db
+			.query<SessionStatsRow, string[]>(
+				`SELECT ${SESSION_STATS_COLUMNS} FROM spans WHERE trace_id IN (${marks}) GROUP BY trace_id`,
+			)
+			.all(...traceIds);
+		const traces = db
+			.query<TraceTimes, string[]>(
+				`SELECT trace_id, started_at, ended_at FROM traces WHERE trace_id IN (${marks})`,
+			)
+			.all(...traceIds);
+		const byId = new Map(rows.map((r) => [r.trace_id, r]));
+		const times = new Map(traces.map((t) => [t.trace_id, t]));
+		return traceIds.map((id) => toSessionStats(id, byId.get(id), times.get(id)));
+	}
+
 	async getSpanTraceIds(spanId: string): Promise<string[]> {
 		return getDb()
 			.query<{ trace_id: string }, [string]>(
@@ -472,6 +499,11 @@ export class SqliteTelemetryProvider implements TelemetryProvider {
 		if (opts.agent) {
 			conditions.push("agent_type = ?");
 			params.push(opts.agent);
+		}
+		if (opts.q) {
+			const like = `%${escapeLike(opts.q.toLowerCase())}%`;
+			conditions.push("(LOWER(title) LIKE ? ESCAPE '\\' OR LOWER(project) LIKE ? ESCAPE '\\')");
+			params.push(like, like);
 		}
 
 		const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";

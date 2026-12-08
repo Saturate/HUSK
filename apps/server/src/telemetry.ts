@@ -2,6 +2,7 @@ import type {
 	AgentCount,
 	BreakdownDimension,
 	DailyBreakdownRow,
+	SessionStats,
 	SpanRow,
 	TitleSource,
 	TraceRow,
@@ -104,6 +105,7 @@ export type {
 	AgentCount,
 	BreakdownDimension,
 	DailyBreakdownRow,
+	SessionStats,
 	SpanRow,
 	TitleSource,
 	TraceRow,
@@ -120,6 +122,8 @@ export interface TraceQueryOpts extends DateRangeOpts {
 	status?: string;
 	model?: string;
 	agent?: string;
+	/** Case-insensitive match on title or project. */
+	q?: string;
 	limit?: number;
 	offset?: number;
 }
@@ -202,6 +206,7 @@ export interface TelemetryProvider {
 	// Query
 	getTrace(traceId: string): Promise<TraceRow | null>;
 	listTraces(opts: TraceQueryOpts): Promise<TraceRow[]>;
+	sessionStats(traceIds: string[]): Promise<SessionStats[]>;
 	getSpansForTrace(traceId: string, kind?: SpanKind): Promise<SpanRow[]>;
 
 	// Aggregation

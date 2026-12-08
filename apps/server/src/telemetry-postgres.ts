@@ -1,3 +1,10 @@
+import {
+	SESSION_STATS_COLUMNS,
+	type SessionStatsRow,
+	type TraceTimes,
+	escapeLike,
+	toSessionStats,
+} from "./session-stats.js";
 import { type UpsertSpanParams, mergeSpan } from "./span-merge.js";
 import type {
 	AgentCount,
@@ -8,6 +15,7 @@ import type {
 	DateRangeOpts,
 	ModelCost,
 	ProjectCost,
+	SessionStats,
 	SpanKind,
 	SpanRow,
 	SpanUpdates,
@@ -372,6 +380,20 @@ export class PostgresTelemetryProvider implements TelemetryProvider {
 		`;
 	}
 
+	async sessionStats(traceIds: string[]): Promise<SessionStats[]> {
+		if (traceIds.length === 0) return [];
+		const rows: SessionStatsRow[] = await this.sql`
+			SELECT ${this.sql.unsafe(SESSION_STATS_COLUMNS)} FROM spans
+			WHERE trace_id = ANY(${traceIds}) GROUP BY trace_id
+		`;
+		const traces: TraceTimes[] = await this.sql`
+			SELECT trace_id, started_at, ended_at FROM traces WHERE trace_id = ANY(${traceIds})
+		`;
+		const byId = new Map(rows.map((r) => [r.trace_id, r]));
+		const times = new Map(traces.map((t) => [t.trace_id, t]));
+		return traceIds.map((id) => toSessionStats(id, byId.get(id), times.get(id)));
+	}
+
 	async getSpanTraceIds(spanId: string): Promise<string[]> {
 		const rows = await this.sql<{ trace_id: string }[]>`
 			SELECT DISTINCT trace_id FROM spans WHERE span_id = ${spanId}
@@ -493,6 +515,11 @@ export class PostgresTelemetryProvider implements TelemetryProvider {
 		if (opts.agent) {
 			conditions.push(`agent_type = $${idx++}`);
 			params.push(opts.agent);
+		}
+		if (opts.q) {
+			const at = idx++;
+			conditions.push(`(title ILIKE $${at} OR project ILIKE $${at})`);
+			params.push(`%${escapeLike(opts.q)}%`);
 		}
 
 		const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";

@@ -1,4 +1,4 @@
-import { breakdownDimensionSchema } from "@husk/contracts";
+import { type SessionRow, breakdownDimensionSchema } from "@husk/contracts";
 import { getLogger } from "@logtape/logtape";
 import { type Context, Hono } from "hono";
 import { keyWithScope, requireRole, sessionOrAppKey } from "./auth.js";
@@ -419,6 +419,32 @@ queryApi.get("/traces", async (c) => {
 			offset: c.req.query("offset") ? Number(c.req.query("offset")) : undefined,
 		}),
 	);
+});
+
+queryApi.get("/sessions", async (c) => {
+	const provider = getTelemetryProviderOrNull();
+	if (!provider) return c.json({ error: "Telemetry not configured" }, 503);
+
+	const traces = await provider.listTraces({
+		from: c.req.query("from") ?? undefined,
+		to: c.req.query("to") ?? undefined,
+		project: c.req.query("project") ?? undefined,
+		model: c.req.query("model") ?? undefined,
+		status: c.req.query("status") ?? undefined,
+		agent: c.req.query("agent") ?? undefined,
+		q: c.req.query("q") || undefined,
+		apiKeyIds: visibleKeyIds(c),
+		limit: c.req.query("limit") ? Number(c.req.query("limit")) : undefined,
+		offset: c.req.query("offset") ? Number(c.req.query("offset")) : undefined,
+	});
+	const stats = new Map(
+		(await provider.sessionStats(traces.map((t) => t.trace_id))).map((s) => [s.trace_id, s]),
+	);
+	const rows: SessionRow[] = traces.flatMap((t) => {
+		const s = stats.get(t.trace_id);
+		return s ? [{ ...t, ...s }] : [];
+	});
+	return c.json(rows);
 });
 
 queryApi.get("/traces/:traceId", async (c) => {

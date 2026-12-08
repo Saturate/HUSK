@@ -27,6 +27,22 @@ export const traceRowSchema = z.object({
 });
 export type TraceRow = z.infer<typeof traceRowSchema>;
 
+/** Per-session counts the session list shows next to the trace totals. */
+export const sessionStatsSchema = z.object({
+	trace_id: z.string(),
+	error_count: z.number(),
+	subagent_count: z.number(),
+	compaction_count: z.number(),
+	/** Largest input + cache read + cache write of any one turn. */
+	context_peak_tokens: z.number(),
+	last_activity_at: z.string(),
+});
+export type SessionStats = z.infer<typeof sessionStatsSchema>;
+
+/** GET /telemetry/sessions */
+export const sessionRowSchema = traceRowSchema.extend(sessionStatsSchema.shape);
+export type SessionRow = z.infer<typeof sessionRowSchema>;
+
 export const spanRowSchema = z.object({
 	id: z.string(),
 	trace_id: z.string(),

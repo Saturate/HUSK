@@ -4,6 +4,7 @@ import type {
 	DailyBreakdownRow,
 	KeyScope,
 	RateLimit,
+	SessionRow,
 	SourceSummary,
 	SpanRow,
 	TraceDetail,
@@ -706,6 +707,28 @@ export const api = {
 		if (opts?.offset) params.set("offset", String(opts.offset));
 		const qs = params.toString();
 		return request<TraceRow[]>(`/telemetry/traces${qs ? `?${qs}` : ""}`);
+	},
+
+	getSessions(opts: {
+		from?: string;
+		project?: string;
+		agent?: string;
+		status?: string;
+		q?: string;
+		allUsers?: boolean;
+		limit: number;
+		offset: number;
+	}) {
+		const params = new URLSearchParams();
+		if (opts.from) params.set("from", opts.from);
+		if (opts.project) params.set("project", opts.project);
+		if (opts.agent) params.set("agent", opts.agent);
+		if (opts.status) params.set("status", opts.status);
+		if (opts.q) params.set("q", opts.q);
+		if (opts.allUsers) params.set("all", "1");
+		params.set("limit", String(opts.limit));
+		params.set("offset", String(opts.offset));
+		return request<SessionRow[]>(`/telemetry/sessions?${params}`);
 	},
 
 	getTraceDetail(traceId: string) {
