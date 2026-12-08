@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { createTestApp, setupAdmin } from "./test-helpers.js";
+import { createTestApp, getToken, setupAdmin } from "./test-helpers.js";
 
 describe("rate limiting", () => {
 	test("blocks after exceeding max requests on /api/auth", async () => {
@@ -82,5 +82,27 @@ describe("rate limiting", () => {
 		// /health should still work (no rate limit)
 		const healthRes = await app.request("/health");
 		expect(healthRes.status).toBe(200);
+	});
+
+	test("a collector backfill neither hits the query limit nor locks out the dashboard", async () => {
+		const app = createTestApp();
+		await setupAdmin(app);
+		const token = await getToken(app);
+
+		const ingest: number[] = [];
+		for (let i = 0; i < 300; i++) {
+			const res = await app.request("/telemetry/ingest/events", {
+				method: "POST",
+				headers: { Authorization: "Bearer husk_invalid", "Content-Type": "application/json" },
+				body: "{}",
+			});
+			ingest.push(res.status);
+		}
+		expect(ingest.filter((s) => s === 429)).toHaveLength(0);
+
+		const query = await app.request("/telemetry/agents", {
+			headers: { Authorization: `Bearer ${token}` },
+		});
+		expect(query.status).not.toBe(429);
 	});
 });

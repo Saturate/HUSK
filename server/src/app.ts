@@ -122,7 +122,13 @@ app.route("/api/graph", graphApi);
 
 app.route("/ingest", ingest);
 app.route("/hooks", sessions);
-app.use("/telemetry/*", rateLimiter({ window: 60, max: 120 }));
+const telemetryIngestLimiter = rateLimiter({ window: 60, max: 600 });
+const telemetryQueryLimiter = rateLimiter({ window: 60, max: 120 });
+app.use("/telemetry/*", (c, next) =>
+	c.req.path.startsWith("/telemetry/ingest/")
+		? telemetryIngestLimiter(c, next)
+		: telemetryQueryLimiter(c, next),
+);
 app.route("/telemetry", telemetryApi);
 app.use("/v1/*", rateLimiter({ window: 60, max: 200 }));
 app.route("/", otlpReceiver);
