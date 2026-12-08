@@ -51,11 +51,14 @@ initGraph().catch((err: unknown) =>
 	}),
 );
 
-initTelemetry().catch((err: unknown) =>
-	log.warn("Telemetry not available: {error}", {
-		error: err instanceof Error ? err.message : String(err),
-	}),
-);
+// The idle sweep needs the telemetry provider, so it starts once that exists.
+initTelemetry()
+	.then(initTraceIdleSweeper)
+	.catch((err: unknown) =>
+		log.warn("Telemetry not available: {error}", {
+			error: err instanceof Error ? err.message : String(err),
+		}),
+	);
 
 if (getProvider().name === "ollama") {
 	checkOllamaModel();
@@ -63,7 +66,6 @@ if (getProvider().name === "ollama") {
 initCompressionListener();
 initTraceCompressionListener();
 initRetentionSweeper();
-initTraceIdleSweeper();
 runCompressionCycle().catch((err: unknown) =>
 	log.warn("Compression catch-up failed: {error}", {
 		error: err instanceof Error ? err.message : String(err),
