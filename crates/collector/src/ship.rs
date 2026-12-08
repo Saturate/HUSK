@@ -1,4 +1,5 @@
-use std::time::Duration;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 use reqwest::StatusCode;
@@ -28,6 +29,11 @@ pub struct BatchResult {
     pub duplicates: u64,
 }
 
+/// Space between requests to one server. Its ingest limit is 6000 requests a
+/// minute per client (100/s); a first backfill uploads thousands of small
+/// side files back to back and would otherwise hit it and wait out a 429.
+pub const MIN_REQUEST_GAP: Duration = Duration::from_millis(12);
+
 pub struct Shipper {
     client: reqwest::Client,
     server_url: String,
@@ -37,6 +43,8 @@ pub struct Shipper {
     host: String,
     pub max_attempts: u32,
     pub base_backoff: Duration,
+    /// When the next request may start (see MIN_REQUEST_GAP).
+    next_slot: Mutex<Option<Instant>>,
 }
 
 enum Attempt {
@@ -78,6 +86,7 @@ impl Shipper {
             host: host.to_string(),
             max_attempts: 6,
             base_backoff: Duration::from_secs(1),
+            next_slot: Mutex::new(None),
         })
     }
 
@@ -151,12 +160,27 @@ impl Shipper {
         Ok(())
     }
 
+    /// Wait until MIN_REQUEST_GAP has passed since the previous request.
+    async fn pace(&self) {
+        let wait = {
+            let mut slot = self.next_slot.lock().unwrap_or_else(|e| e.into_inner());
+            let now = Instant::now();
+            let start = slot.filter(|t| *t > now).unwrap_or(now);
+            *slot = Some(start + MIN_REQUEST_GAP);
+            start - now
+        };
+        if !wait.is_zero() {
+            tokio::time::sleep(wait).await;
+        }
+    }
+
     async fn with_retry(
         &self,
         build: impl Fn() -> reqwest::RequestBuilder,
     ) -> Result<reqwest::Response> {
         let mut last_err = anyhow!("no attempts made");
         for attempt in 0..self.max_attempts {
+            self.pace().await;
             match self.attempt(build()).await? {
                 Attempt::Done(r) => return Ok(r),
                 Attempt::Retry(err, wait) => {
@@ -201,5 +225,22 @@ impl Shipper {
             bail!("API key rejected (401); check HUSK_API_KEY or ~/.husk/credentials.json");
         }
         Err(err)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn requests_are_spaced_to_stay_under_the_server_rate_limit() {
+        let shipper = Shipper::new("http://127.0.0.1:9", "husk_x", "h").unwrap();
+        let start = Instant::now();
+        for _ in 0..6 {
+            shipper.pace().await;
+        }
+        assert!(start.elapsed() >= MIN_REQUEST_GAP * 5);
+        let per_minute = Duration::from_secs(60).as_millis() / MIN_REQUEST_GAP.as_millis();
+        assert!(per_minute < 6000, "{per_minute} requests a minute");
     }
 }
