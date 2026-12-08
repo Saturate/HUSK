@@ -62,3 +62,13 @@ export function capSeries(orderedKeys: string[]): { keys: string[]; folded: Set<
 	const kept = orderedKeys.slice(0, MAX_SERIES - 1);
 	return { keys: [...kept, OTHER_KEY], folded: new Set(orderedKeys.slice(MAX_SERIES - 1)) };
 }
+
+/**
+ * A fixed categorical slot (1-based), for measures that are not agents:
+ * token charts use slots past the four agents so blue never means both
+ * "Claude Code" and "input" on one page.
+ */
+export function slotColor(slot: number, mode: ColorMode): string {
+	const slots = CATEGORICAL[mode];
+	return slots[(slot - 1) % slots.length] ?? slots[0];
+}

@@ -16,12 +16,7 @@ import {
 	useColorMode,
 } from "../../lib/viz/palette";
 import { daysBetween, orderKeys, pivotDaily } from "../../lib/viz/series";
-
-const DAYS = 30;
-
-function isoDay(offsetDays: number): string {
-	return new Date(Date.now() - offsetDays * 86_400_000).toISOString().slice(0, 10);
-}
+import { isoDay } from "./range";
 
 function keyLabel(by: BreakdownDimension, key: string): string {
 	if (key === OTHER_KEY) return "Other";
@@ -31,11 +26,11 @@ function keyLabel(by: BreakdownDimension, key: string): string {
 	return key;
 }
 
-export function DailyCostSection() {
+export function DailyCostSection({ days }: { days: number }) {
 	const { design } = useDesign();
 	const mode = useColorMode();
 	const [by, setBy] = useState<BreakdownDimension>("agent");
-	const from = isoDay(DAYS - 1);
+	const from = isoDay(days - 1);
 	const to = isoDay(0);
 
 	const { data, isLoading, error } = useQuery({
@@ -78,7 +73,7 @@ export function DailyCostSection() {
 				<h3 className="text-lg font-medium">
 					Daily cost{" "}
 					<span className="text-sm font-normal text-muted-foreground">
-						last {DAYS} days · {formatCost(chart.total)}
+						last {days} days · {formatCost(chart.total)}
 					</span>
 				</h3>
 				<fieldset className="flex gap-1 text-xs">
@@ -116,7 +111,7 @@ export function DailyCostSection() {
 						labels={chart.labels}
 						format={formatMoneyCompact}
 						tooltipFormat={formatCost}
-						ariaLabel={`Cost per day for the last ${DAYS} days, by ${by}`}
+						ariaLabel={`Cost per day for the last ${days} days, by ${by}`}
 					/>
 				</ChartFrame>
 			)}
