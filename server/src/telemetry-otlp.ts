@@ -2,6 +2,7 @@ import { getLogger } from "@logtape/logtape";
 import type { UpsertSpanParams } from "./span-merge.js";
 import { SqliteTelemetryProvider } from "./telemetry-sqlite.js";
 import type {
+	AgentCount,
 	CreateSpanParams,
 	DailyCost,
 	DateRangeOpts,
@@ -191,6 +192,10 @@ export class OtlpTelemetryProvider implements TelemetryProvider {
 
 	getSpansForTrace(traceId: string, kind?: SpanKind): Promise<SpanRow[]> {
 		return this.sqlite.getSpansForTrace(traceId, kind);
+	}
+
+	agentCounts(): Promise<AgentCount[]> {
+		return this.sqlite.agentCounts();
 	}
 
 	costByProject(opts: DateRangeOpts): Promise<ProjectCost[]> {

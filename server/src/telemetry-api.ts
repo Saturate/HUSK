@@ -276,6 +276,12 @@ queryApi.get("/stats/overview", async (c) => {
 	});
 });
 
+queryApi.get("/agents", async (c) => {
+	const provider = getTelemetryProviderOrNull();
+	if (!provider) return c.json({ error: "Telemetry not configured" }, 503);
+	return c.json(await provider.agentCounts());
+});
+
 queryApi.get("/stats/projects", async (c) => {
 	const provider = getTelemetryProviderOrNull();
 	if (!provider) return c.json({ error: "Telemetry not configured" }, 503);
@@ -332,6 +338,7 @@ queryApi.get("/traces", async (c) => {
 			project: c.req.query("project") ?? undefined,
 			model: c.req.query("model") ?? undefined,
 			status: c.req.query("status") ?? undefined,
+			agent: c.req.query("agent") ?? undefined,
 			limit: c.req.query("limit") ? Number(c.req.query("limit")) : undefined,
 			offset: c.req.query("offset") ? Number(c.req.query("offset")) : undefined,
 		}),

@@ -1,5 +1,6 @@
 import { type UpsertSpanParams, mergeSpan } from "./span-merge.js";
 import type {
+	AgentCount,
 	CreateSpanParams,
 	DailyCost,
 	DateRangeOpts,
@@ -425,6 +426,10 @@ export class PostgresTelemetryProvider implements TelemetryProvider {
 			conditions.push(`model = $${idx++}`);
 			params.push(opts.model);
 		}
+		if (opts.agent) {
+			conditions.push(`agent_type = $${idx++}`);
+			params.push(opts.agent);
+		}
 
 		const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
 		const limit = Math.min(opts.limit ?? 50, 200);
@@ -456,6 +461,18 @@ export class PostgresTelemetryProvider implements TelemetryProvider {
 	}
 
 	// --- Aggregation ---
+
+	async agentCounts(): Promise<AgentCount[]> {
+		const rows = await this.sql.unsafe(
+			`SELECT agent_type, COUNT(*)::int as session_count
+			 FROM traces WHERE agent_type IS NOT NULL
+			 GROUP BY agent_type ORDER BY session_count DESC, agent_type`,
+		);
+		return rows.map((r: Record<string, unknown>) => ({
+			agent_type: String(r.agent_type),
+			session_count: Number(r.session_count),
+		}));
+	}
 
 	async costByProject(opts: DateRangeOpts): Promise<ProjectCost[]> {
 		const { where, params } = this.buildDateFilter(opts);

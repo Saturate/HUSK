@@ -317,6 +317,11 @@ export interface DailyCost {
 	total_turns: number;
 }
 
+export interface AgentCount {
+	agent_type: string;
+	session_count: number;
+}
+
 export interface TraceRow {
 	id: string;
 	trace_id: string;
@@ -686,10 +691,15 @@ export const api = {
 		return request<DailyCost[]>(`/telemetry/stats/daily${qs ? `?${qs}` : ""}`);
 	},
 
+	getAgents() {
+		return request<AgentCount[]>("/telemetry/agents");
+	},
+
 	getTraces(opts?: {
 		project?: string;
 		model?: string;
 		status?: string;
+		agent?: string;
 		limit?: number;
 		offset?: number;
 	}) {
@@ -697,6 +707,7 @@ export const api = {
 		if (opts?.project) params.set("project", opts.project);
 		if (opts?.model) params.set("model", opts.model);
 		if (opts?.status) params.set("status", opts.status);
+		if (opts?.agent) params.set("agent", opts.agent);
 		if (opts?.limit) params.set("limit", String(opts.limit));
 		if (opts?.offset) params.set("offset", String(opts.offset));
 		const qs = params.toString();

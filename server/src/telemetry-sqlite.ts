@@ -1,6 +1,7 @@
 import { getDb } from "./db.js";
 import { type UpsertSpanParams, mergeSpan } from "./span-merge.js";
 import type {
+	AgentCount,
 	CreateSpanParams,
 	DailyCost,
 	DateRangeOpts,
@@ -400,6 +401,10 @@ export class SqliteTelemetryProvider implements TelemetryProvider {
 			conditions.push("model = ?");
 			params.push(opts.model);
 		}
+		if (opts.agent) {
+			conditions.push("agent_type = ?");
+			params.push(opts.agent);
+		}
 
 		const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
 		const limit = Math.min(opts.limit ?? 50, 200);
@@ -427,6 +432,16 @@ export class SqliteTelemetryProvider implements TelemetryProvider {
 	}
 
 	// --- Aggregation ---
+
+	async agentCounts(): Promise<AgentCount[]> {
+		return getDb()
+			.query<AgentCount, []>(
+				`SELECT agent_type, COUNT(*) as session_count
+				 FROM traces WHERE agent_type IS NOT NULL
+				 GROUP BY agent_type ORDER BY session_count DESC, agent_type`,
+			)
+			.all();
+	}
 
 	async costByProject(opts: DateRangeOpts): Promise<ProjectCost[]> {
 		const { where, params } = this.buildDateFilter(opts, "started_at");

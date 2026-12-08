@@ -3,6 +3,7 @@ import { ChevronLeft } from "lucide-react";
 import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { type SpanRow, api } from "../api";
+import { AgentBadge } from "../components/agent-badge";
 import { SpanDetailPanel } from "../components/span-detail-panel";
 import { SpanTree } from "../components/span-tree";
 import { Badge } from "../components/ui/badge";
@@ -57,6 +58,7 @@ export function TraceDetailPage() {
 				</Button>
 
 				<div className="flex flex-wrap items-center gap-2">
+					{trace.agent_type && <AgentBadge agentType={trace.agent_type} />}
 					{trace.project && <Badge variant="outline">{trace.project}</Badge>}
 					{trace.model && (
 						<span className="text-sm text-muted-foreground font-mono">{trace.model}</span>

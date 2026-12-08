@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { api } from "../api";
+import { AgentBadge } from "../components/agent-badge";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import {
@@ -20,6 +21,7 @@ import {
 	TableHeader,
 	TableRow,
 } from "../components/ui/table";
+import { agentLabel } from "../lib/agents";
 import { formatCost, formatTokens } from "../lib/format";
 import { relativeTime } from "../lib/utils";
 
@@ -28,19 +30,20 @@ const ALL = "__all__";
 
 export function TracingPage() {
 	const navigate = useNavigate();
-	const [searchParams] = useSearchParams();
-	const initialProject = searchParams.get("project") ?? ALL;
+	const [searchParams, setSearchParams] = useSearchParams();
+	const projectFilter = searchParams.get("project") ?? ALL;
+	const agentFilter = searchParams.get("agent") ?? ALL;
+	const statusFilter = searchParams.get("status") ?? ALL;
 
 	const [page, setPage] = useState(0);
-	const [projectFilter, setProjectFilter] = useState(initialProject);
-	const [statusFilter, setStatusFilter] = useState(ALL);
 
 	const tracesQuery = useQuery({
-		queryKey: ["traces", projectFilter, statusFilter, page],
+		queryKey: ["traces", projectFilter, statusFilter, agentFilter, page],
 		queryFn: () =>
 			api.getTraces({
 				project: projectFilter !== ALL ? projectFilter : undefined,
 				status: statusFilter !== ALL ? statusFilter : undefined,
+				agent: agentFilter !== ALL ? agentFilter : undefined,
 				limit: PAGE_SIZE,
 				offset: page * PAGE_SIZE,
 			}),
@@ -51,17 +54,27 @@ export function TracingPage() {
 		queryFn: () => api.getTelemetryProjects(),
 	});
 
+	const agentsQuery = useQuery({
+		queryKey: ["telemetry", "agents"],
+		queryFn: () => api.getAgents(),
+	});
+
 	const traces = tracesQuery.data ?? [];
+	const listedAgents = agentsQuery.data ?? [];
+	const agents =
+		agentFilter === ALL || listedAgents.some((a) => a.agent_type === agentFilter)
+			? listedAgents
+			: [...listedAgents, { agent_type: agentFilter, session_count: 0 }];
 	const projects = projectsQuery.data?.map((p) => p.project) ?? [];
 	const hasMore = traces.length === PAGE_SIZE;
 
-	function handleProjectChange(value: string) {
-		setProjectFilter(value);
-		setPage(0);
-	}
-
-	function handleStatusChange(value: string) {
-		setStatusFilter(value);
+	function setFilter(name: "project" | "agent" | "status", value: string) {
+		setSearchParams((prev) => {
+			const next = new URLSearchParams(prev);
+			if (value === ALL) next.delete(name);
+			else next.set(name, value);
+			return next;
+		});
 		setPage(0);
 	}
 
@@ -73,7 +86,7 @@ export function TracingPage() {
 			<div className="mb-4 flex flex-wrap items-end gap-3">
 				<div className="space-y-1">
 					<span className="text-xs text-muted-foreground">Project</span>
-					<Select value={projectFilter} onValueChange={handleProjectChange}>
+					<Select value={projectFilter} onValueChange={(v) => setFilter("project", v)}>
 						<SelectTrigger className="w-48">
 							<SelectValue />
 						</SelectTrigger>
@@ -89,8 +102,25 @@ export function TracingPage() {
 				</div>
 
 				<div className="space-y-1">
+					<span className="text-xs text-muted-foreground">Agent</span>
+					<Select value={agentFilter} onValueChange={(v) => setFilter("agent", v)}>
+						<SelectTrigger className="w-40">
+							<SelectValue />
+						</SelectTrigger>
+						<SelectContent>
+							<SelectItem value={ALL}>All agents</SelectItem>
+							{agents.map((a) => (
+								<SelectItem key={a.agent_type} value={a.agent_type}>
+									{agentLabel(a.agent_type)} ({a.session_count})
+								</SelectItem>
+							))}
+						</SelectContent>
+					</Select>
+				</div>
+
+				<div className="space-y-1">
 					<span className="text-xs text-muted-foreground">Status</span>
-					<Select value={statusFilter} onValueChange={handleStatusChange}>
+					<Select value={statusFilter} onValueChange={(v) => setFilter("status", v)}>
 						<SelectTrigger className="w-32">
 							<SelectValue />
 						</SelectTrigger>
@@ -114,6 +144,7 @@ export function TracingPage() {
 						<Table>
 							<TableHeader>
 								<TableRow>
+									<TableHead>Agent</TableHead>
 									<TableHead>Project</TableHead>
 									<TableHead>Model</TableHead>
 									<TableHead>Status</TableHead>
@@ -131,6 +162,9 @@ export function TracingPage() {
 										className="cursor-pointer"
 										onClick={() => navigate(`/tracing/${t.trace_id}`)}
 									>
+										<TableCell>
+											<AgentBadge agentType={t.agent_type} />
+										</TableCell>
 										<TableCell className="text-sm font-medium">
 											{t.project ?? "(unknown)"}
 										</TableCell>

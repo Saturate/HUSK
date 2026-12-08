@@ -139,8 +139,14 @@ export interface DateRangeOpts {
 export interface TraceQueryOpts extends DateRangeOpts {
 	status?: string;
 	model?: string;
+	agent?: string;
 	limit?: number;
 	offset?: number;
+}
+
+export interface AgentCount {
+	agent_type: string;
+	session_count: number;
 }
 
 export interface ProjectCost {
@@ -220,6 +226,7 @@ export interface TelemetryProvider {
 	getSpansForTrace(traceId: string, kind?: SpanKind): Promise<SpanRow[]>;
 
 	// Aggregation
+	agentCounts(): Promise<AgentCount[]>;
 	costByProject(opts: DateRangeOpts): Promise<ProjectCost[]>;
 	costByModel(opts: DateRangeOpts): Promise<ModelCost[]>;
 	costByDay(opts: DateRangeOpts): Promise<DailyCost[]>;
