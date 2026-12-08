@@ -103,7 +103,11 @@ function threads(events: SessionEvent[]) {
 	for (const e of events) {
 		const o = owner.get(e.span_id) ?? null;
 		if (o === null) main.push(e);
-		else bySubagent.set(o, [...(bySubagent.get(o) ?? []), e]);
+		else {
+			const list = bySubagent.get(o);
+			if (list) list.push(e);
+			else bySubagent.set(o, [e]);
+		}
 	}
 
 	function withDescendants(list: SessionEvent[]): SessionEvent[] {
