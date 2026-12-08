@@ -406,6 +406,16 @@ export class SqliteTelemetryProvider implements TelemetryProvider {
 		return { events: rows.map(toSessionEvent), notificationCount: notes?.n ?? 0 };
 	}
 
+	async recentEvents(traceId: string, limit: number): Promise<SessionEvent[]> {
+		return getDb()
+			.query<SessionEventRow, [string, number]>(
+				`SELECT ${SESSION_EVENT_COLUMNS} FROM spans
+				 WHERE trace_id = ? AND kind != 'notification' ORDER BY started_at DESC, rowid DESC LIMIT ?`,
+			)
+			.all(traceId, limit)
+			.map(toSessionEvent);
+	}
+
 	async getSpan(traceId: string, spanId: string): Promise<SpanRow | null> {
 		return (
 			getDb()
@@ -527,6 +537,10 @@ export class SqliteTelemetryProvider implements TelemetryProvider {
 		if (opts.agent) {
 			conditions.push("agent_type = ?");
 			params.push(opts.agent);
+		}
+		if (opts.touchedSince) {
+			conditions.push("(status = 'active' OR started_at >= ? OR ended_at >= ?)");
+			params.push(opts.touchedSince, opts.touchedSince);
 		}
 		if (opts.q) {
 			const like = `%${escapeLike(opts.q.toLowerCase())}%`;

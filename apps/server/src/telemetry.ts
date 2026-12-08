@@ -126,6 +126,8 @@ export interface TraceQueryOpts extends DateRangeOpts {
 	agent?: string;
 	/** Case-insensitive match on title or project. */
 	q?: string;
+	/** Open sessions, plus any that started or ended at or after this time. */
+	touchedSince?: string;
 	limit?: number;
 	offset?: number;
 }
@@ -212,6 +214,8 @@ export interface TelemetryProvider {
 	/** Spans for the session view, oldest first, without startup notifications. */
 	sessionEvents(traceId: string): Promise<{ events: SessionEvent[]; notificationCount: number }>;
 	getSpan(traceId: string, spanId: string): Promise<SpanRow | null>;
+	/** Newest spans first, startup notifications left out. */
+	recentEvents(traceId: string, limit: number): Promise<SessionEvent[]>;
 	getSpansForTrace(traceId: string, kind?: SpanKind): Promise<SpanRow[]>;
 
 	// Aggregation

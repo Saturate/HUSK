@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { formatElapsed, groupSessions, isWorking, rangeStart, sessionDurationMs } from "./sessions";
+import {
+	contextWindow,
+	formatElapsed,
+	groupSessions,
+	isWorking,
+	rangeStart,
+	sessionDurationMs,
+} from "./sessions";
 
 const NOW = new Date(2026, 11, 8, 15, 30);
 
@@ -101,5 +108,13 @@ describe("isWorking", () => {
 		expect(isWorking({ status: "ended", last_activity_at: "2026-12-08T11:59:30Z" }, now)).toBe(
 			false,
 		);
+	});
+});
+
+describe("contextWindow", () => {
+	test("1M for [1m] models or past 200K, else 200K", () => {
+		expect(contextWindow("claude-opus-5-5[1m]", 10)).toBe(1_000_000);
+		expect(contextWindow("claude-opus-5-5", 250_000)).toBe(1_000_000);
+		expect(contextWindow(null, 150_000)).toBe(200_000);
 	});
 });

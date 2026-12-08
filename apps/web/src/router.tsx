@@ -17,6 +17,7 @@ import { DashboardPage } from "@husk/ui/pages/dashboard";
 import { GraphPage } from "@husk/ui/pages/graph";
 import { MemoriesPage } from "@husk/ui/pages/memories";
 import { ModelsPage } from "@husk/ui/pages/models";
+import { NowPage } from "@husk/ui/pages/now";
 import { ProjectsPage } from "@husk/ui/pages/projects";
 import { SecretsPage } from "@husk/ui/pages/secrets";
 import { TimelinePage } from "@husk/ui/pages/timeline";
@@ -68,6 +69,7 @@ export function App() {
 										}
 									>
 										<Route path="/dashboard" element={<DashboardPage />} />
+										<Route path="/now" element={<NowPage />} />
 										<Route path="/tracing" element={<WebTracingPage />} />
 										<Route path="/tracing/:traceId" element={<TraceDetailPage />} />
 										<Route path="/sources" element={<WebSourcesPage />} />

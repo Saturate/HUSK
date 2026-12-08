@@ -189,6 +189,10 @@ export class OtlpTelemetryProvider implements TelemetryProvider {
 		return this.sqlite.sessionEvents(traceId);
 	}
 
+	recentEvents(traceId: string, limit: number): Promise<SessionEvent[]> {
+		return this.sqlite.recentEvents(traceId, limit);
+	}
+
 	getSpan(traceId: string, spanId: string): Promise<SpanRow | null> {
 		return this.sqlite.getSpan(traceId, spanId);
 	}

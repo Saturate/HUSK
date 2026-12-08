@@ -1,4 +1,10 @@
-import { type SessionDetail, type SessionRow, breakdownDimensionSchema } from "@husk/contracts";
+import {
+	type LiveSession,
+	type LiveState,
+	type SessionDetail,
+	type SessionRow,
+	breakdownDimensionSchema,
+} from "@husk/contracts";
 import { getLogger } from "@logtape/logtape";
 import { type Context, Hono } from "hono";
 import { keyWithScope, requireRole, sessionOrAppKey } from "./auth.js";
@@ -7,6 +13,7 @@ import { userKeyIds } from "./db.js";
 import type { AppEnv } from "./env.js";
 import { handleBlobCheck, handleBlobUpload } from "./ingest-blobs.js";
 import { handleEventsIngest } from "./ingest-events.js";
+import { deriveLiveState } from "./live-state.js";
 import { latestRateLimits } from "./rate-limits.js";
 import { getCachedFindings, scanLogFiles, scanRecentTraces, scanTrace } from "./secret-scanner.js";
 import { listSources } from "./sources-summary.js";
@@ -453,6 +460,57 @@ async function visibleTrace(c: Context<AppEnv>, provider: TelemetryProvider, tra
 	if (!trace || (keys !== undefined && !keys.includes(trace.api_key_id))) return null;
 	return trace;
 }
+
+const LIVE_WINDOW_MS = 24 * 3_600_000;
+const LIVE_LIMIT = 200;
+const RECENT_EVENTS = 20;
+const LIVE_ORDER: Record<LiveState, number> = { needs_you: 0, working: 1, idle: 2, done: 3 };
+
+queryApi.get("/live", async (c) => {
+	const provider = getTelemetryProviderOrNull();
+	if (!provider) return c.json({ error: "Telemetry not configured" }, 503);
+	const now = Date.now();
+	const traces = await provider.listTraces({
+		touchedSince: new Date(now - LIVE_WINDOW_MS).toISOString(),
+		apiKeyIds: visibleKeyIds(c),
+		limit: LIVE_LIMIT,
+	});
+	const stats = new Map(
+		(await provider.sessionStats(traces.map((t) => t.trace_id))).map((s) => [s.trace_id, s]),
+	);
+	const sessions: LiveSession[] = [];
+	for (const t of traces) {
+		const s = stats.get(t.trace_id);
+		if (!s) continue;
+		const recent = await provider.recentEvents(t.trace_id, RECENT_EVENTS);
+		const latest = recent.find((e) => e.kind !== "turn") ?? null;
+		const newest = recent[0] ?? null;
+		const turn = recent.find((e) => e.kind === "turn");
+		const state = deriveLiveState(
+			{
+				status: t.status,
+				latest: newest ? { kind: newest.kind, at: s.last_activity_at } : null,
+			},
+			now,
+		);
+		sessions.push({
+			...t,
+			...s,
+			state,
+			latest_event: latest,
+			context_tokens:
+				(turn?.input_tokens ?? 0) +
+				(turn?.cache_read_tokens ?? 0) +
+				(turn?.cache_create_tokens ?? 0),
+		});
+	}
+	sessions.sort(
+		(a, b) =>
+			LIVE_ORDER[a.state] - LIVE_ORDER[b.state] ||
+			b.last_activity_at.localeCompare(a.last_activity_at),
+	);
+	return c.json(sessions);
+});
 
 queryApi.get("/sessions/:traceId/events", async (c) => {
 	const provider = getTelemetryProviderOrNull();

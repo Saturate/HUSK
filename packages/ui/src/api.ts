@@ -3,6 +3,7 @@ import type {
 	BreakdownDimension,
 	DailyBreakdownRow,
 	KeyScope,
+	LiveSession,
 	RateLimit,
 	SessionDetail,
 	SessionRow,
@@ -730,6 +731,10 @@ export const api = {
 		params.set("limit", String(opts.limit));
 		params.set("offset", String(opts.offset));
 		return request<SessionRow[]>(`/telemetry/sessions?${params}`);
+	},
+
+	getLive() {
+		return request<LiveSession[]>("/telemetry/live");
 	},
 
 	getSessionDetail(traceId: string) {

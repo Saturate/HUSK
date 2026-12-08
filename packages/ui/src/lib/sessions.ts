@@ -89,3 +89,16 @@ export function groupSessions<T extends Groupable>(
 	}
 	return [...groups.values()];
 }
+
+const STANDARD_WINDOW = 200_000;
+const LARGE_WINDOW = 1_000_000;
+
+/**
+ * The context window a session most likely runs in: 1M for models marked
+ * [1m] or once a turn has gone past 200K, else 200K. An estimate; agents do
+ * not report their window.
+ */
+export function contextWindow(model: string | null, tokens: number): number {
+	if (model?.toLowerCase().includes("[1m]") || tokens > STANDARD_WINDOW) return LARGE_WINDOW;
+	return STANDARD_WINDOW;
+}

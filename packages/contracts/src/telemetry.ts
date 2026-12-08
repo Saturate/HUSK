@@ -80,6 +80,19 @@ export const sessionDetailSchema = z.object({
 });
 export type SessionDetail = z.infer<typeof sessionDetailSchema>;
 
+export const liveStateSchema = z.enum(["needs_you", "working", "idle", "done"]);
+export type LiveState = z.infer<typeof liveStateSchema>;
+
+/** GET /telemetry/live: sessions touched in the last 24 hours with their derived state. */
+export const liveSessionSchema = sessionRowSchema.extend({
+	state: liveStateSchema,
+	/** Newest span other than a turn: what the agent last did or said. */
+	latest_event: sessionEventSchema.nullable(),
+	/** Input + cache tokens of the newest turn. */
+	context_tokens: z.number(),
+});
+export type LiveSession = z.infer<typeof liveSessionSchema>;
+
 export const spanRowSchema = z.object({
 	id: z.string(),
 	trace_id: z.string(),

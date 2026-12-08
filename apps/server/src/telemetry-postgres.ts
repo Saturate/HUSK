@@ -409,6 +409,15 @@ export class PostgresTelemetryProvider implements TelemetryProvider {
 		return { events: rows.map(toSessionEvent), notificationCount: Number(notes[0]?.n ?? 0) };
 	}
 
+	async recentEvents(traceId: string, limit: number): Promise<SessionEvent[]> {
+		const rows: SessionEventRow[] = await this.sql`
+			SELECT ${this.sql.unsafe(SESSION_EVENT_COLUMNS)} FROM spans
+			WHERE trace_id = ${traceId} AND kind != 'notification'
+			ORDER BY started_at DESC, id DESC LIMIT ${limit}
+		`;
+		return rows.map(toSessionEvent);
+	}
+
 	async getSpan(traceId: string, spanId: string): Promise<SpanRow | null> {
 		const rows: Record<string, unknown>[] = await this.sql`
 			SELECT * FROM spans WHERE trace_id = ${traceId} AND span_id = ${spanId}
@@ -538,6 +547,11 @@ export class PostgresTelemetryProvider implements TelemetryProvider {
 		if (opts.agent) {
 			conditions.push(`agent_type = $${idx++}`);
 			params.push(opts.agent);
+		}
+		if (opts.touchedSince) {
+			const at = idx++;
+			conditions.push(`(status = 'active' OR started_at >= $${at} OR ended_at >= $${at})`);
+			params.push(opts.touchedSince);
 		}
 		if (opts.q) {
 			const at = idx++;
