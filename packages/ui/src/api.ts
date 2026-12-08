@@ -317,6 +317,27 @@ export interface DailyCost {
 	total_turns: number;
 }
 
+export interface SourceSummary {
+	username?: string;
+	host: string;
+	source: string;
+	kind: "lines" | "files";
+	items: number;
+	lines: number | null;
+	bytes: number;
+	last_seen: string;
+}
+
+export interface RateLimit {
+	agent: string;
+	window: string;
+	used_percent: number;
+	resets_at: string | null;
+	used_usd: number | null;
+	limit_usd: number | null;
+	observed_at: string;
+}
+
 export interface AgentCount {
 	agent_type: string;
 	session_count: number;
@@ -693,6 +714,14 @@ export const api = {
 
 	getAgents() {
 		return request<AgentCount[]>("/telemetry/agents");
+	},
+
+	getSources(allUsers = false) {
+		return request<SourceSummary[]>(`/telemetry/sources${allUsers ? "?all=1" : ""}`);
+	},
+
+	getRateLimits() {
+		return request<RateLimit[]>("/telemetry/rate-limits");
 	},
 
 	getTraces(opts?: {

@@ -8,6 +8,7 @@ import { LoginPage } from "@/pages/login";
 import { ServerSettingsPage } from "@/pages/server-settings";
 import { SettingsPage } from "@/pages/settings";
 import { SetupPage } from "@/pages/setup";
+import { WebSourcesPage } from "@/pages/sources";
 import { UsersPage } from "@/pages/users";
 import { AuthError, SetupRequiredError } from "@husk/ui/api";
 import { DashboardPage } from "@husk/ui/pages/dashboard";
@@ -67,6 +68,7 @@ export function App() {
 									<Route path="/dashboard" element={<DashboardPage />} />
 									<Route path="/tracing" element={<TracingPage />} />
 									<Route path="/tracing/:traceId" element={<TraceDetailPage />} />
+									<Route path="/sources" element={<WebSourcesPage />} />
 									<Route path="/projects" element={<ProjectsPage />} />
 									<Route path="/models" element={<ModelsPage />} />
 									<Route path="/secrets" element={<SecretsPage />} />

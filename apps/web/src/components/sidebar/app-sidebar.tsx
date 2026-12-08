@@ -7,6 +7,7 @@ import {
 	Brain,
 	Clock,
 	Cpu,
+	DatabaseZap,
 	FolderOpen,
 	GitGraph,
 	KeyRound,
@@ -55,6 +56,7 @@ export function AppSidebar() {
 					<SidebarItem icon={Blocks} to="/workspaces" label="Workspaces" />
 					<SidebarItem icon={FolderOpen} to="/projects" label="Projects" />
 					<SidebarItem icon={Activity} to="/tracing" label="Session Tracing" />
+					<SidebarItem icon={DatabaseZap} to="/sources" label="Sources" />
 					<SidebarItem icon={Cpu} to="/models" label="Models" />
 					<SidebarItem icon={ShieldAlert} to="/secrets" label="Secrets" />
 				</SidebarGroup>

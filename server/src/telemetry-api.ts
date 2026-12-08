@@ -7,6 +7,7 @@ import { handleBlobCheck, handleBlobUpload } from "./ingest-blobs.js";
 import { handleEventsIngest } from "./ingest-events.js";
 import { latestRateLimits } from "./rate-limits.js";
 import { getCachedFindings, scanLogFiles, scanRecentTraces, scanTrace } from "./secret-scanner.js";
+import { listSources } from "./sources-summary.js";
 import { getTelemetryProviderOrNull } from "./telemetry.js";
 import { compressTraceIfReady } from "./trace-compression-listener.js";
 import { type TraceAccess, canWriteTrace, traceAccess } from "./trace-ownership.js";
@@ -279,6 +280,12 @@ queryApi.get("/stats/overview", async (c) => {
 });
 
 queryApi.get("/rate-limits", (c) => c.json(latestRateLimits(c.get("userId"))));
+
+// Admins may ask for every user's sources; anyone else always gets their own.
+queryApi.get("/sources", (c) => {
+	const everyone = c.req.query("all") === "1" && c.get("role") === "admin";
+	return c.json(listSources(everyone ? null : c.get("userId")));
+});
 
 queryApi.get("/agents", async (c) => {
 	const provider = getTelemetryProviderOrNull();
