@@ -1,0 +1,42 @@
+---
+title: macOS app
+description: Menu-bar app that runs husk-collector, and optionally the server, on a Mac.
+---
+
+The HUSK app sits in the menu bar. It runs `husk-collector`, which ships your Claude Code, Codex, OpenCode and pi sessions to a HUSK server, and shows your own sessions, costs, sources and usage limits. It can also install the server on the same Mac.
+
+## Install
+
+```sh
+curl -fsSL https://github.com/Saturate/HUSK/releases/latest/download/install-macos.sh | sh
+```
+
+The script downloads the app for your Mac's processor, checks it against the published sha256 and installs it into `~/Applications`. Set `HUSK_VERSION` to pick a release.
+
+Each release also has a DMG. The app is signed ad hoc, not notarized, so a DMG downloaded in a browser is blocked on first launch: open **System Settings → Privacy & Security** and choose **Open Anyway**. The script avoids this because `curl` downloads are not quarantined.
+
+## First run
+
+**Run HUSK on this Mac** installs the server the way `husk init` does: the release tarball into `~/.husk/server`, its dependencies (a few hundred MB) with the Bun runtime that ships in the app, and a login item that runs it on port 3000. The app creates the admin account and keeps its password in `~/.husk/admin.txt` for signing in to `http://127.0.0.1:3000` from a browser.
+
+**Connect to a server** needs the server's URL and an API key that allows both "Send telemetry" and "Read your data". Create one under **API Keys** on the server. The key stays in the app's Rust side; the window never sees it.
+
+Either way the app installs `husk-collector` in `~/.husk/bin` and runs it at login, also while the app is closed.
+
+## Collector page
+
+- Whether the collector runs, and how much is waiting while the server is unreachable.
+- Each tool: found on this Mac or not, files and files with unsent data, and a switch to stop collecting it.
+- Claude Code: the changes that send its OpenTelemetry and status line to the collector, applied after you confirm. Your existing status line keeps running, and the old `settings.json` is kept as a backup.
+
+**Disconnect** forgets the server and stops the collector.
+
+## Files
+
+| Path | What |
+|---|---|
+| `~/.husk/desktop.json` | The app's server URL and key (owner-only) |
+| `~/.husk/credentials.json` | The same URL and key for the collector (owner-only) |
+| `~/.husk/bin/` | `husk-collector` and, for a local server, `bun` |
+| `~/Library/LaunchAgents/io.husk.collector.plist` | Runs the collector at login |
+| `~/Library/LaunchAgents/io.husk.server.plist` | Runs a local server at login |

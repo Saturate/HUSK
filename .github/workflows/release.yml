@@ -1,8 +1,8 @@
 name: Release
 
 # A v* tag publishes the Docker image (publish.yml) and, here, a GitHub
-# release with the collector for each platform and the server tarball the
-# CLI installs.
+# release with the collector for each platform, the server tarball the CLI
+# and app install, and the macOS app (DMG, tarball for install-macos.sh).
 
 on:
   push:
@@ -91,15 +91,77 @@ jobs:
           name: server
           path: dist/husk-server-*.tar.gz*
 
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            arch: aarch64
+          - target: x86_64-apple-darwin
+            arch: x86_64
+    runs-on: macos-14
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: desktop-${{ matrix.target }}
+
+      # beforeBuildCommand builds the bundled collector and fetches Bun for the target.
+      - name: Build app
+        working-directory: apps/desktop
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          bun run tauri build --target ${{ matrix.target }} --bundles app,dmg \
+            --config "{\"version\":\"$version\"}"
+
+      - name: Package
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          bundle="target/${{ matrix.target }}/release/bundle"
+          mkdir -p dist
+          tar -C "$bundle/macos" -czf "dist/HUSK-$version-${{ matrix.arch }}.app.tar.gz" HUSK.app
+          cp "$bundle"/dmg/*.dmg "dist/HUSK-$version-${{ matrix.arch }}.dmg"
+          cd dist
+          for f in HUSK-*; do shasum -a 256 "$f" > "$f.sha256"; done
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.target }}
+          path: dist/HUSK-*
+
   release:
-    needs: [collector, server]
+    needs: [collector, server, desktop]
     runs-on: ubuntu-24.04
     steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
       - name: Download artifacts
         uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
+
+      - name: Add the macOS installer script
+        run: cp scripts/install-macos.sh dist/
 
       - name: Create release
         env:
