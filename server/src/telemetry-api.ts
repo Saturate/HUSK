@@ -13,7 +13,7 @@ const log = getLogger(["husk", "telemetry-api"]);
 
 export const telemetryApi = new Hono<AppEnv>();
 
-// --- Ingest endpoints (Bearer key auth, used by husk-agent) ---
+// --- Ingest endpoints (Bearer key auth) ---
 
 const ingestApi = new Hono<AppEnv>();
 ingestApi.use("*", bearerKeyMiddleware);

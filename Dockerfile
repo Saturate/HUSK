@@ -10,8 +10,6 @@ COPY server/package.json server/package.json
 COPY apps/web/package.json apps/web/package.json
 COPY packages/ui/package.json packages/ui/package.json
 COPY cli/package.json cli/package.json
-COPY agent/package.json agent/package.json
-COPY packages/telemetry-core/package.json packages/telemetry-core/package.json
 COPY plugins/claude-code/package.json plugins/claude-code/package.json
 COPY plugins/opencode/package.json plugins/opencode/package.json
 COPY website/package.json website/package.json
@@ -36,8 +34,6 @@ COPY server/package.json server/package.json
 COPY apps/web/package.json apps/web/package.json
 COPY packages/ui/package.json packages/ui/package.json
 COPY cli/package.json cli/package.json
-COPY agent/package.json agent/package.json
-COPY packages/telemetry-core/package.json packages/telemetry-core/package.json
 COPY plugins/claude-code/package.json plugins/claude-code/package.json
 COPY plugins/opencode/package.json plugins/opencode/package.json
 COPY website/package.json website/package.json
