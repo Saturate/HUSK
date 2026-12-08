@@ -43,7 +43,8 @@
 			"minimumSystemVersion": "12.0"
 		},
 		"externalBin": [
-			"binaries/husk-collector"
+			"binaries/husk-collector",
+			"binaries/bun"
 		]
 	}
 }

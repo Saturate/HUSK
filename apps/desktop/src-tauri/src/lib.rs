@@ -3,6 +3,7 @@
 //! `api` command, which adds the API key, so the key never reaches it.
 
 mod collector;
+mod local;
 mod settings;
 
 use std::path::PathBuf;
@@ -13,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use settings::{Mode, Stored};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, State, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 
 struct AppState {
     home: PathBuf,
@@ -114,9 +115,31 @@ async fn connect(
     Ok(view)
 }
 
+/// Install the server on this Mac, connect to it with a key it creates, and
+/// start the collector. Sends "setup-progress" events while it works.
 #[tauri::command]
+async fn setup_local(app: AppHandle, state: State<'_, AppState>) -> Result<SettingsView, String> {
+    let api_key = local::setup(&state.client, &state.home, |step| {
+        let _ = app.emit("setup-progress", step);
+    })
+    .await
+    .map_err(|e| format!("{e:#}"))?;
+    let stored = Stored {
+        mode: Mode::Local,
+        url: local::url(),
+        api_key,
+    };
+    settings::save(&state.home, &stored).map_err(|e| format!("Could not save settings: {e:#}"))?;
+    let home = state.home.clone();
+    blocking(move || collector::install(&home)).await?;
+    let view = SettingsView::of(Some(&stored));
+    *lock(&state) = Some(stored);
+    Ok(view)
+}
+
 /// Forget the server and stop the collector, which would otherwise keep
 /// shipping to it.
+#[tauri::command]
 fn disconnect(state: State<'_, AppState>) -> Result<SettingsView, String> {
     collector::uninstall().map_err(|e| format!("Could not stop the collector: {e:#}"))?;
     settings::forget(&state.home).map_err(|e| format!("{e:#}"))?;
@@ -274,7 +297,8 @@ pub fn run() {
             collector_status,
             collector_install,
             collector_set_tool,
-            claude_settings
+            claude_settings,
+            setup_local
         ])
         .setup(|app| {
             // A menu-bar app: no Dock icon; the window opens from the tray.

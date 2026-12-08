@@ -1600,9 +1600,11 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "tauri",
  "tauri-build",
  "tempfile",
+ "tokio",
  "toml 1.2.3+spec-1.1.0",
 ]
 

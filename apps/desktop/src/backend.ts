@@ -46,6 +46,7 @@ export const backend = {
 	settings: () => invoke<Settings>("get_settings"),
 	connect: (url: string, apiKey: string) => invoke<Settings>("connect", { url, apiKey }),
 	disconnect: () => invoke<Settings>("disconnect"),
+	setupLocal: () => invoke<Settings>("setup_local"),
 	collectorStatus: () => invoke<CollectorStatus>("collector_status"),
 	installCollector: () => invoke<CollectorStatus>("collector_install"),
 	setTool: (name: string, enabled: boolean) =>
