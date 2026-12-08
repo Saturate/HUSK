@@ -1,6 +1,6 @@
 import { getLogger } from "@logtape/logtape";
 import { Hono } from "hono";
-import { jwtMiddleware } from "./auth.js";
+import { sessionOrAppKey } from "./auth.js";
 import { parseSummary, setCompressionProvider } from "./compression.js";
 import {
 	UserScope,
@@ -49,7 +49,7 @@ const log = getLogger(["husk", "admin"]);
 
 const admin = new Hono<AppEnv>();
 
-admin.use("*", jwtMiddleware);
+admin.use("*", sessionOrAppKey);
 
 // --- Stats ---
 

@@ -19,6 +19,23 @@ import type {
 } from "./telemetry.js";
 import { idleCutoff } from "./telemetry.js";
 
+/** SQL limiting rows to data sent with the given keys; spans are matched through their trace. */
+function keyFilter(
+	apiKeyIds: string[] | undefined,
+	table: "traces" | "spans",
+): { sql: string; params: string[] } | null {
+	if (apiKeyIds === undefined) return null;
+	if (apiKeyIds.length === 0) return { sql: "1 = 0", params: [] };
+	const marks = apiKeyIds.map(() => "?").join(", ");
+	return {
+		sql:
+			table === "spans"
+				? `trace_id IN (SELECT trace_id FROM traces WHERE api_key_id IN (${marks}))`
+				: `api_key_id IN (${marks})`,
+		params: apiKeyIds,
+	};
+}
+
 export class SqliteTelemetryProvider implements TelemetryProvider {
 	readonly name = "sqlite";
 
@@ -424,6 +441,11 @@ export class SqliteTelemetryProvider implements TelemetryProvider {
 			conditions.push("model = ?");
 			params.push(opts.model);
 		}
+		const keys = keyFilter(opts.apiKeyIds, "traces");
+		if (keys) {
+			conditions.push(keys.sql);
+			params.push(...keys.params);
+		}
 		if (opts.agent) {
 			conditions.push("agent_type = ?");
 			params.push(opts.agent);
@@ -456,14 +478,15 @@ export class SqliteTelemetryProvider implements TelemetryProvider {
 
 	// --- Aggregation ---
 
-	async agentCounts(): Promise<AgentCount[]> {
+	async agentCounts(opts: Pick<DateRangeOpts, "apiKeyIds"> = {}): Promise<AgentCount[]> {
+		const keys = keyFilter(opts.apiKeyIds, "traces");
 		return getDb()
-			.query<AgentCount, []>(
+			.query<AgentCount, string[]>(
 				`SELECT agent_type, COUNT(*) as session_count
-				 FROM traces WHERE agent_type IS NOT NULL
+				 FROM traces WHERE agent_type IS NOT NULL ${keys ? `AND ${keys.sql}` : ""}
 				 GROUP BY agent_type ORDER BY session_count DESC, agent_type`,
 			)
-			.all();
+			.all(...(keys?.params ?? []));
 	}
 
 	async costByProject(opts: DateRangeOpts): Promise<ProjectCost[]> {
@@ -520,7 +543,7 @@ export class SqliteTelemetryProvider implements TelemetryProvider {
 	}
 
 	async toolUsageStats(opts: DateRangeOpts): Promise<ToolStats[]> {
-		const { where, params } = this.buildDateFilter(opts, "started_at");
+		const { where, params } = this.buildDateFilter(opts, "started_at", "spans");
 		const kindCondition = where ? " AND kind = 'tool'" : "WHERE kind = 'tool'";
 
 		return getDb()
@@ -582,9 +605,15 @@ export class SqliteTelemetryProvider implements TelemetryProvider {
 	private buildDateFilter(
 		opts: DateRangeOpts,
 		column: string,
+		table: "traces" | "spans" = "traces",
 	): { where: string; params: (string | number)[] } {
 		const conditions: string[] = [];
 		const params: (string | number)[] = [];
+		const keys = keyFilter(opts.apiKeyIds, table);
+		if (keys) {
+			conditions.push(keys.sql);
+			params.push(...keys.params);
+		}
 
 		if (opts.from) {
 			conditions.push(`${column} >= ?`);

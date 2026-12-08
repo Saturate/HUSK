@@ -1,3 +1,4 @@
+import { DEFAULT_KEY_SCOPES, type KeyScope, isKeyScope } from "@husk/contracts";
 import type { ApiKey, CreateKeyResponse } from "@husk/ui/api";
 import { api } from "@husk/ui/api";
 import { Badge } from "@husk/ui/components/ui/badge";
@@ -27,6 +28,20 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Copy, KeyRound, Plus, Trash2 } from "lucide-react";
 import { type FormEvent, useState } from "react";
 
+const SCOPE_OPTIONS: { scope: KeyScope; label: string; hint: string }[] = [
+	{ scope: "ingest", label: "Send telemetry", hint: "husk-collector and OpenTelemetry exports" },
+	{ scope: "memory", label: "Use memory tools", hint: "MCP server, memory ingest, session hooks" },
+	{
+		scope: "app",
+		label: "Read your data",
+		hint: "The desktop app in remote mode; never admin rights",
+	},
+];
+
+function scopeLabel(scope: KeyScope): string {
+	return SCOPE_OPTIONS.find((o) => o.scope === scope)?.label ?? scope;
+}
+
 function keyStatus(key: ApiKey): {
 	label: string;
 	variant: "default" | "secondary" | "destructive";
@@ -51,8 +66,8 @@ export function KeysPage() {
 	});
 
 	const createMutation = useMutation({
-		mutationFn: (params: { label: string; days?: number }) =>
-			api.createKey(params.label, params.days),
+		mutationFn: (params: { label: string; days?: number; scopes: KeyScope[] }) =>
+			api.createKey(params.label, params.days, params.scopes),
 		onSuccess: (result) => {
 			setCreatedKey(result);
 			setCreateOpen(false);
@@ -71,7 +86,8 @@ export function KeysPage() {
 		const label = (form.get("label") as string).trim();
 		const daysStr = (form.get("expires") as string).trim();
 		const days = daysStr ? Number(daysStr) : undefined;
-		createMutation.mutate({ label, days });
+		const scopes = form.getAll("scopes").filter(isKeyScope);
+		createMutation.mutate({ label, days, scopes });
 	}
 
 	async function handleCopy(text: string) {
@@ -114,6 +130,24 @@ export function KeysPage() {
 									placeholder="Leave empty for no expiration"
 								/>
 							</div>
+							<fieldset className="space-y-2">
+								<legend className="text-sm font-medium">This key may</legend>
+								{SCOPE_OPTIONS.map((o) => (
+									<label key={o.scope} className="flex items-start gap-2 text-sm">
+										<input
+											type="checkbox"
+											name="scopes"
+											value={o.scope}
+											defaultChecked={DEFAULT_KEY_SCOPES.includes(o.scope)}
+											className="mt-1"
+										/>
+										<span>
+											{o.label}
+											<span className="block text-xs text-muted-foreground">{o.hint}</span>
+										</span>
+									</label>
+								))}
+							</fieldset>
 							{createMutation.isError && (
 								<p className="text-sm text-destructive-foreground">
 									{createMutation.error.message}
@@ -182,6 +216,7 @@ export function KeysPage() {
 						<TableRow>
 							<TableHead>Label</TableHead>
 							<TableHead>Prefix</TableHead>
+							<TableHead>Scopes</TableHead>
 							<TableHead>Status</TableHead>
 							<TableHead>Created</TableHead>
 							<TableHead>Last Used</TableHead>
@@ -197,6 +232,9 @@ export function KeysPage() {
 									<TableCell className="font-medium">{key.label}</TableCell>
 									<TableCell>
 										<code className="text-xs">{key.key_prefix}...</code>
+									</TableCell>
+									<TableCell className="text-sm text-muted-foreground">
+										{key.scopes.map(scopeLabel).join(", ")}
 									</TableCell>
 									<TableCell>
 										<Badge variant={status.variant}>{status.label}</Badge>

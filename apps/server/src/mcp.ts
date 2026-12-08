@@ -4,7 +4,7 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import type { Hono } from "hono";
 import { z } from "zod";
 import type { ValidatedApiKey } from "./auth.js";
-import { validateBearerKey } from "./auth.js";
+import { validateKeyWithScope } from "./auth.js";
 import { parseSummary } from "./compression.js";
 import {
 	MEMORY_TYPES,
@@ -18,6 +18,7 @@ import {
 	listObservations,
 	markObservationsByIds,
 	updateSessionSummary,
+	userKeyIds,
 	validateObservationsBelongToSession,
 } from "./db.js";
 import { getProvider } from "./embeddings.js";
@@ -1129,7 +1130,7 @@ Be specific — this summary will restore context in future sessions.`,
 	// --- Telemetry tools (only when telemetry layer is active) ---
 	const telemetry = getTelemetryProviderOrNull();
 	if (telemetry) {
-		registerTelemetryTools(server, telemetry);
+		registerTelemetryTools(server, telemetry, userKeyIds(apiKey.user_id));
 	}
 
 	return server;
@@ -1137,9 +1138,9 @@ Be specific — this summary will restore context in future sessions.`,
 
 export function mountMcp(app: Hono) {
 	app.all("/mcp", async (c) => {
-		const result = await validateBearerKey(c.req.header("Authorization"));
+		const result = await validateKeyWithScope(c.req.header("Authorization"), "memory");
 		if ("error" in result) {
-			return c.json({ error: result.error }, 401);
+			return c.json({ error: result.error }, result.status);
 		}
 
 		// SDK >=1.31 streams the body itself and Bun's reader.releaseLock() throws after a full

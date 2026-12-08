@@ -9,6 +9,7 @@ import { ServerSettingsPage } from "@/pages/server-settings";
 import { SettingsPage } from "@/pages/settings";
 import { SetupPage } from "@/pages/setup";
 import { WebSourcesPage } from "@/pages/sources";
+import { WebTracingPage } from "@/pages/tracing";
 import { UsersPage } from "@/pages/users";
 import { AuthError, SetupRequiredError } from "@husk/ui/api";
 import { DashboardPage } from "@husk/ui/pages/dashboard";
@@ -19,7 +20,6 @@ import { ProjectsPage } from "@husk/ui/pages/projects";
 import { SecretsPage } from "@husk/ui/pages/secrets";
 import { TimelinePage } from "@husk/ui/pages/timeline";
 import { TraceDetailPage } from "@husk/ui/pages/trace-detail";
-import { TracingPage } from "@husk/ui/pages/tracing";
 import { WorkspacesPage } from "@husk/ui/pages/workspaces";
 import { ThemeProvider } from "@husk/ui/theme-context";
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -66,7 +66,7 @@ export function App() {
 									}
 								>
 									<Route path="/dashboard" element={<DashboardPage />} />
-									<Route path="/tracing" element={<TracingPage />} />
+									<Route path="/tracing" element={<WebTracingPage />} />
 									<Route path="/tracing/:traceId" element={<TraceDetailPage />} />
 									<Route path="/sources" element={<WebSourcesPage />} />
 									<Route path="/projects" element={<ProjectsPage />} />

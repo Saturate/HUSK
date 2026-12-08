@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { getLogger } from "@logtape/logtape";
 import { type Context, Hono } from "hono";
-import { bearerKeyMiddleware } from "./auth.js";
+import { keyWithScope } from "./auth.js";
 import { calculateCost } from "./cost.js";
 import { isTransientDbError, isUniqueViolation } from "./db-errors.js";
 import { getDb } from "./db.js";
@@ -126,12 +126,13 @@ function extractDomainFields(attrs: Record<string, unknown>) {
 // --- Router ---
 
 export const otlpReceiver = new Hono<AppEnv>();
+const ingestKey = keyWithScope("ingest");
 
 // Conditional auth: skip bearer check when HUSK_OTLP_AUTH=false
 otlpReceiver.use("/v1/*", async (c, next) => {
 	const authRequired = process.env.HUSK_OTLP_AUTH !== "false";
 	if (!authRequired) return next();
-	return bearerKeyMiddleware(c, next);
+	return ingestKey(c, next);
 });
 
 otlpReceiver.post("/v1/traces", async (c) => {

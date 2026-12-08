@@ -1,3 +1,4 @@
+import { DEFAULT_KEY_SCOPES, KEY_SCOPES, type KeyScope } from "@husk/contracts";
 import { getDb } from "./db.js";
 
 // --- Users ---
@@ -93,14 +94,38 @@ export function createApiKey(params: {
 	keyHash: string;
 	keyPrefix: string;
 	expiresAt: string | null;
+	scopes?: readonly KeyScope[];
 }): string {
 	const id = crypto.randomUUID();
+	const scopes = (params.scopes ?? DEFAULT_KEY_SCOPES).join(",");
 	getDb()
 		.query(
-			"INSERT INTO api_keys (id, user_id, label, key_hash, key_prefix, expires_at) VALUES (?, ?, ?, ?, ?, ?)",
+			"INSERT INTO api_keys (id, user_id, label, key_hash, key_prefix, expires_at, scopes) VALUES (?, ?, ?, ?, ?, ?, ?)",
 		)
-		.run(id, params.userId, params.label, params.keyHash, params.keyPrefix, params.expiresAt);
+		.run(
+			id,
+			params.userId,
+			params.label,
+			params.keyHash,
+			params.keyPrefix,
+			params.expiresAt,
+			scopes,
+		);
 	return id;
+}
+
+export { DEFAULT_KEY_SCOPES } from "@husk/contracts";
+
+export function keyScopes(scopes: string): KeyScope[] {
+	return KEY_SCOPES.filter((s) => scopes.split(",").includes(s));
+}
+
+/** Ids of every key a user has had, revoked ones included: their data stays the user's. */
+export function userKeyIds(userId: string): string[] {
+	return getDb()
+		.query<{ id: string }, [string]>("SELECT id FROM api_keys WHERE user_id = ?")
+		.all(userId)
+		.map((r) => r.id);
 }
 
 interface ApiKeyRow {
@@ -113,6 +138,7 @@ interface ApiKeyRow {
 	expires_at: string | null;
 	created_at: string;
 	last_used_at: string | null;
+	scopes: string;
 }
 
 export function getApiKeyByHash(hash: string) {
@@ -127,13 +153,13 @@ export function listApiKeys(userId?: string) {
 	if (userId) {
 		return getDb()
 			.query<Omit<ApiKeyRow, "key_hash">, [string]>(
-				"SELECT id, user_id, label, key_prefix, is_active, expires_at, created_at, last_used_at FROM api_keys WHERE user_id = ? ORDER BY created_at DESC",
+				"SELECT id, user_id, label, key_prefix, is_active, expires_at, created_at, last_used_at, scopes FROM api_keys WHERE user_id = ? ORDER BY created_at DESC",
 			)
 			.all(userId);
 	}
 	return getDb()
 		.query<Omit<ApiKeyRow, "key_hash">, []>(
-			"SELECT id, user_id, label, key_prefix, is_active, expires_at, created_at, last_used_at FROM api_keys ORDER BY created_at DESC",
+			"SELECT id, user_id, label, key_prefix, is_active, expires_at, created_at, last_used_at, scopes FROM api_keys ORDER BY created_at DESC",
 		)
 		.all();
 }

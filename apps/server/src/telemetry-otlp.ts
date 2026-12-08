@@ -198,8 +198,8 @@ export class OtlpTelemetryProvider implements TelemetryProvider {
 		return this.sqlite.endIdleTraces(cutoff);
 	}
 
-	agentCounts(): Promise<AgentCount[]> {
-		return this.sqlite.agentCounts();
+	agentCounts(opts?: Pick<DateRangeOpts, "apiKeyIds">): Promise<AgentCount[]> {
+		return this.sqlite.agentCounts(opts);
 	}
 
 	costByProject(opts: DateRangeOpts): Promise<ProjectCost[]> {

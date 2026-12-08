@@ -1,5 +1,6 @@
 import type {
 	AgentCount,
+	KeyScope,
 	RateLimit,
 	SourceSummary,
 	SpanRow,
@@ -7,7 +8,7 @@ import type {
 	TraceRow,
 } from "@husk/contracts";
 
-export type { AgentCount, RateLimit, SourceSummary, SpanRow, TraceDetail, TraceRow };
+export type { AgentCount, KeyScope, RateLimit, SourceSummary, SpanRow, TraceDetail, TraceRow };
 
 export class ApiError extends Error {
 	constructor(
@@ -109,6 +110,7 @@ export interface ApiKey {
 	expires_at: string | null;
 	created_at: string;
 	last_used_at: string | null;
+	scopes: KeyScope[];
 }
 
 export interface CreateKeyResponse {
@@ -117,6 +119,7 @@ export interface CreateKeyResponse {
 	label: string;
 	key_prefix: string;
 	expires_at: string | null;
+	scopes: KeyScope[];
 }
 
 export interface Memory {
@@ -357,8 +360,8 @@ export const api = {
 		return request<ApiKey[]>("/api/keys");
 	},
 
-	createKey(label: string, expiresInDays?: number) {
-		const body: { label: string; expires_in?: number } = { label };
+	createKey(label: string, expiresInDays?: number, scopes?: KeyScope[]) {
+		const body: { label: string; expires_in?: number; scopes?: KeyScope[] } = { label, scopes };
 		if (expiresInDays != null) {
 			body.expires_in = expiresInDays * 86400;
 		}
@@ -650,8 +653,8 @@ export const api = {
 		return request<DailyCost[]>(`/telemetry/stats/daily${qs ? `?${qs}` : ""}`);
 	},
 
-	getAgents() {
-		return request<AgentCount[]>("/telemetry/agents");
+	getAgents(allUsers = false) {
+		return request<AgentCount[]>(`/telemetry/agents${allUsers ? "?all=1" : ""}`);
 	},
 
 	getSources(allUsers = false) {
@@ -669,12 +672,14 @@ export const api = {
 		agent?: string;
 		limit?: number;
 		offset?: number;
+		allUsers?: boolean;
 	}) {
 		const params = new URLSearchParams();
 		if (opts?.project) params.set("project", opts.project);
 		if (opts?.model) params.set("model", opts.model);
 		if (opts?.status) params.set("status", opts.status);
 		if (opts?.agent) params.set("agent", opts.agent);
+		if (opts?.allUsers) params.set("all", "1");
 		if (opts?.limit) params.set("limit", String(opts.limit));
 		if (opts?.offset) params.set("offset", String(opts.offset));
 		const qs = params.toString();

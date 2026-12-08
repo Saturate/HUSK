@@ -21,6 +21,13 @@ import { idleCutoff } from "./telemetry.js";
 // biome-ignore lint/suspicious/noExplicitAny: postgres.js types loaded dynamically
 type Sql = any;
 
+/** Rows sent with the key ids in parameter $n (a text[]); spans are matched through their trace. */
+function pgKeyFilter(table: "traces" | "spans", n: number): string {
+	return table === "spans"
+		? `trace_id IN (SELECT trace_id FROM traces WHERE api_key_id = ANY($${n}::text[]))`
+		: `api_key_id = ANY($${n}::text[])`;
+}
+
 export class PostgresTelemetryProvider implements TelemetryProvider {
 	readonly name = "postgres";
 	private sql!: Sql;
@@ -449,6 +456,10 @@ export class PostgresTelemetryProvider implements TelemetryProvider {
 			conditions.push(`model = $${idx++}`);
 			params.push(opts.model);
 		}
+		if (opts.apiKeyIds !== undefined) {
+			conditions.push(pgKeyFilter("traces", idx++));
+			params.push(opts.apiKeyIds);
+		}
 		if (opts.agent) {
 			conditions.push(`agent_type = $${idx++}`);
 			params.push(opts.agent);
@@ -485,11 +496,13 @@ export class PostgresTelemetryProvider implements TelemetryProvider {
 
 	// --- Aggregation ---
 
-	async agentCounts(): Promise<AgentCount[]> {
+	async agentCounts(opts: Pick<DateRangeOpts, "apiKeyIds"> = {}): Promise<AgentCount[]> {
+		const scoped = opts.apiKeyIds !== undefined;
 		const rows = await this.sql.unsafe(
 			`SELECT agent_type, COUNT(*)::int as session_count
-			 FROM traces WHERE agent_type IS NOT NULL
+			 FROM traces WHERE agent_type IS NOT NULL ${scoped ? `AND ${pgKeyFilter("traces", 1)}` : ""}
 			 GROUP BY agent_type ORDER BY session_count DESC, agent_type`,
+			scoped ? [opts.apiKeyIds] : [],
 		);
 		return rows.map((r: Record<string, unknown>) => ({
 			agent_type: String(r.agent_type),
@@ -549,7 +562,7 @@ export class PostgresTelemetryProvider implements TelemetryProvider {
 	}
 
 	async toolUsageStats(opts: DateRangeOpts): Promise<ToolStats[]> {
-		const { where, params } = this.buildDateFilter(opts);
+		const { where, params } = this.buildDateFilter(opts, "spans");
 		const kindCondition = where ? " AND kind = 'tool'" : "WHERE kind = 'tool'";
 		const rows = await this.sql.unsafe(
 			`SELECT
@@ -617,10 +630,18 @@ export class PostgresTelemetryProvider implements TelemetryProvider {
 
 	// --- Helpers ---
 
-	private buildDateFilter(opts: DateRangeOpts): { where: string; params: unknown[] } {
+	private buildDateFilter(
+		opts: DateRangeOpts,
+		table: "traces" | "spans" = "traces",
+	): { where: string; params: unknown[] } {
 		const conditions: string[] = [];
 		const params: unknown[] = [];
 		let idx = 1;
+		if (opts.apiKeyIds !== undefined) {
+			conditions.push(pgKeyFilter(table, idx));
+			params.push(opts.apiKeyIds);
+			idx++;
+		}
 
 		if (opts.from) {
 			conditions.push(`started_at >= $${idx++}`);

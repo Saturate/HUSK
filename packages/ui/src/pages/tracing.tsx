@@ -28,22 +28,24 @@ import { relativeTime } from "../lib/utils";
 const PAGE_SIZE = 25;
 const ALL = "__all__";
 
-export function TracingPage() {
+export function TracingPage({ canSeeAll = false }: { canSeeAll?: boolean }) {
 	const navigate = useNavigate();
 	const [searchParams, setSearchParams] = useSearchParams();
 	const projectFilter = searchParams.get("project") ?? ALL;
 	const agentFilter = searchParams.get("agent") ?? ALL;
 	const statusFilter = searchParams.get("status") ?? ALL;
+	const allUsers = canSeeAll && searchParams.get("all") === "1";
 
 	const [page, setPage] = useState(0);
 
 	const tracesQuery = useQuery({
-		queryKey: ["traces", projectFilter, statusFilter, agentFilter, page],
+		queryKey: ["traces", projectFilter, statusFilter, agentFilter, allUsers, page],
 		queryFn: () =>
 			api.getTraces({
 				project: projectFilter !== ALL ? projectFilter : undefined,
 				status: statusFilter !== ALL ? statusFilter : undefined,
 				agent: agentFilter !== ALL ? agentFilter : undefined,
+				allUsers,
 				limit: PAGE_SIZE,
 				offset: page * PAGE_SIZE,
 			}),
@@ -55,8 +57,8 @@ export function TracingPage() {
 	});
 
 	const agentsQuery = useQuery({
-		queryKey: ["telemetry", "agents"],
-		queryFn: () => api.getAgents(),
+		queryKey: ["telemetry", "agents", allUsers],
+		queryFn: () => api.getAgents(allUsers),
 	});
 
 	const traces = tracesQuery.data ?? [];
@@ -68,7 +70,7 @@ export function TracingPage() {
 	const projects = projectsQuery.data?.map((p) => p.project) ?? [];
 	const hasMore = traces.length === PAGE_SIZE;
 
-	function setFilter(name: "project" | "agent" | "status", value: string) {
+	function setFilter(name: "project" | "agent" | "status" | "all", value: string) {
 		setSearchParams((prev) => {
 			const next = new URLSearchParams(prev);
 			if (value === ALL) next.delete(name);
@@ -80,7 +82,18 @@ export function TracingPage() {
 
 	return (
 		<>
-			<h2 className="mb-6 text-2xl font-semibold">Tracing</h2>
+			<div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+				<h2 className="text-2xl font-semibold">Tracing</h2>
+				{canSeeAll && (
+					<Button
+						variant="outline"
+						size="sm"
+						onClick={() => setFilter("all", allUsers ? ALL : "1")}
+					>
+						{allUsers ? "Show only mine" : "Show all users"}
+					</Button>
+				)}
+			</div>
 
 			{/* Filters */}
 			<div className="mb-4 flex flex-wrap items-end gap-3">

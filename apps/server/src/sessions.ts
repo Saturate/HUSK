@@ -1,6 +1,6 @@
 import { getLogger } from "@logtape/logtape";
 import { Hono } from "hono";
-import { validateBearerKey } from "./auth.js";
+import { validateKeyWithScope } from "./auth.js";
 import { formatInsights, synthesizeInsights } from "./context.js";
 import {
 	countUncompressedObservations,
@@ -92,9 +92,9 @@ const sessions = new Hono<AppEnv>();
 // --- POST /hooks/session-start ---
 
 sessions.post("/session-start", async (c) => {
-	const result = await validateBearerKey(c.req.header("Authorization"));
+	const result = await validateKeyWithScope(c.req.header("Authorization"), "memory");
 	if ("error" in result) {
-		return c.json({ error: result.error }, 401);
+		return c.json({ error: result.error }, result.status);
 	}
 
 	const apiKey = result.key;
@@ -211,9 +211,9 @@ sessions.post("/session-start", async (c) => {
 // --- POST /hooks/observation (UserPromptSubmit, PostToolUse, Stop) ---
 
 sessions.post("/observation", async (c) => {
-	const result = await validateBearerKey(c.req.header("Authorization"));
+	const result = await validateKeyWithScope(c.req.header("Authorization"), "memory");
 	if ("error" in result) {
-		return c.json({ error: result.error }, 401);
+		return c.json({ error: result.error }, result.status);
 	}
 
 	const apiKey = result.key;
@@ -302,9 +302,9 @@ sessions.post("/observation", async (c) => {
 // --- POST /hooks/session-end ---
 
 sessions.post("/session-end", async (c) => {
-	const result = await validateBearerKey(c.req.header("Authorization"));
+	const result = await validateKeyWithScope(c.req.header("Authorization"), "memory");
 	if ("error" in result) {
-		return c.json({ error: result.error }, 401);
+		return c.json({ error: result.error }, result.status);
 	}
 
 	const apiKey = result.key;

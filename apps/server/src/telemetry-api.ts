@@ -1,7 +1,8 @@
 import { getLogger } from "@logtape/logtape";
-import { Hono } from "hono";
-import { bearerKeyMiddleware, jwtMiddleware } from "./auth.js";
+import { type Context, Hono } from "hono";
+import { keyWithScope, requireRole, sessionOrAppKey } from "./auth.js";
 import { isUniqueViolation } from "./db-errors.js";
+import { userKeyIds } from "./db.js";
 import type { AppEnv } from "./env.js";
 import { handleBlobCheck, handleBlobUpload } from "./ingest-blobs.js";
 import { handleEventsIngest } from "./ingest-events.js";
@@ -19,7 +20,7 @@ export const telemetryApi = new Hono<AppEnv>();
 // --- Ingest endpoints (Bearer key auth) ---
 
 const ingestApi = new Hono<AppEnv>();
-ingestApi.use("*", bearerKeyMiddleware);
+ingestApi.use("*", keyWithScope("ingest"));
 
 ingestApi.post("/traces", async (c) => {
 	const provider = getTelemetryProviderOrNull();
@@ -246,7 +247,21 @@ ingestApi.post("/spans/:spanId/end", async (c) => {
 // --- Query endpoints (JWT auth, used by frontend) ---
 
 const queryApi = new Hono<AppEnv>();
-queryApi.use("*", jwtMiddleware);
+queryApi.use("*", sessionOrAppKey);
+
+/**
+ * Keys whose data the caller may see: their own, revoked ones included.
+ * Admins see everyone's with ?all=1, and may open any trace by id.
+ */
+function visibleKeyIds(c: Context<AppEnv>): string[] | undefined {
+	if (c.get("role") !== "admin") return userKeyIds(c.get("userId"));
+	if (c.req.query("all") === "1" || c.req.path.startsWith("/telemetry/traces/")) return undefined;
+	return userKeyIds(c.get("userId"));
+}
+
+// Secret scans read every user's traces and the server's log files.
+queryApi.use("/secrets/*", requireRole("admin"));
+queryApi.use("/secrets", requireRole("admin"));
 
 queryApi.get("/stats/overview", async (c) => {
 	const provider = getTelemetryProviderOrNull();
@@ -256,10 +271,11 @@ queryApi.get("/stats/overview", async (c) => {
 	const weekAgo = new Date(Date.now() - 7 * 86_400_000).toISOString().slice(0, 10);
 	const monthAgo = new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10);
 
+	const keys = visibleKeyIds(c);
 	const [todayCost, weekCost, monthCost] = await Promise.all([
-		provider.costByDay({ from: today }),
-		provider.costByDay({ from: weekAgo }),
-		provider.costByDay({ from: monthAgo }),
+		provider.costByDay({ from: today, apiKeyIds: keys }),
+		provider.costByDay({ from: weekAgo, apiKeyIds: keys }),
+		provider.costByDay({ from: monthAgo, apiKeyIds: keys }),
 	]);
 
 	const sum = (rows: typeof todayCost) =>
@@ -290,7 +306,7 @@ queryApi.get("/sources", (c) => {
 queryApi.get("/agents", async (c) => {
 	const provider = getTelemetryProviderOrNull();
 	if (!provider) return c.json({ error: "Telemetry not configured" }, 503);
-	return c.json(await provider.agentCounts());
+	return c.json(await provider.agentCounts({ apiKeyIds: visibleKeyIds(c) }));
 });
 
 queryApi.get("/stats/projects", async (c) => {
@@ -299,7 +315,13 @@ queryApi.get("/stats/projects", async (c) => {
 
 	const from = c.req.query("from");
 	const to = c.req.query("to");
-	return c.json(await provider.costByProject({ from: from ?? undefined, to: to ?? undefined }));
+	return c.json(
+		await provider.costByProject({
+			from: from ?? undefined,
+			to: to ?? undefined,
+			apiKeyIds: visibleKeyIds(c),
+		}),
+	);
 });
 
 queryApi.get("/stats/models", async (c) => {
@@ -308,7 +330,13 @@ queryApi.get("/stats/models", async (c) => {
 
 	const from = c.req.query("from");
 	const to = c.req.query("to");
-	return c.json(await provider.costByModel({ from: from ?? undefined, to: to ?? undefined }));
+	return c.json(
+		await provider.costByModel({
+			from: from ?? undefined,
+			to: to ?? undefined,
+			apiKeyIds: visibleKeyIds(c),
+		}),
+	);
 });
 
 queryApi.get("/stats/tools", async (c) => {
@@ -317,7 +345,13 @@ queryApi.get("/stats/tools", async (c) => {
 
 	const from = c.req.query("from");
 	const to = c.req.query("to");
-	return c.json(await provider.toolUsageStats({ from: from ?? undefined, to: to ?? undefined }));
+	return c.json(
+		await provider.toolUsageStats({
+			from: from ?? undefined,
+			to: to ?? undefined,
+			apiKeyIds: visibleKeyIds(c),
+		}),
+	);
 });
 
 queryApi.get("/stats/models/detail", async (c) => {
@@ -326,7 +360,13 @@ queryApi.get("/stats/models/detail", async (c) => {
 
 	const from = c.req.query("from");
 	const to = c.req.query("to");
-	return c.json(await provider.modelDetails({ from: from ?? undefined, to: to ?? undefined }));
+	return c.json(
+		await provider.modelDetails({
+			from: from ?? undefined,
+			to: to ?? undefined,
+			apiKeyIds: visibleKeyIds(c),
+		}),
+	);
 });
 
 queryApi.get("/stats/daily", async (c) => {
@@ -335,7 +375,13 @@ queryApi.get("/stats/daily", async (c) => {
 
 	const from = c.req.query("from");
 	const to = c.req.query("to");
-	return c.json(await provider.costByDay({ from: from ?? undefined, to: to ?? undefined }));
+	return c.json(
+		await provider.costByDay({
+			from: from ?? undefined,
+			to: to ?? undefined,
+			apiKeyIds: visibleKeyIds(c),
+		}),
+	);
 });
 
 queryApi.get("/traces", async (c) => {
@@ -350,6 +396,7 @@ queryApi.get("/traces", async (c) => {
 			model: c.req.query("model") ?? undefined,
 			status: c.req.query("status") ?? undefined,
 			agent: c.req.query("agent") ?? undefined,
+			apiKeyIds: visibleKeyIds(c),
 			limit: c.req.query("limit") ? Number(c.req.query("limit")) : undefined,
 			offset: c.req.query("offset") ? Number(c.req.query("offset")) : undefined,
 		}),
@@ -362,7 +409,10 @@ queryApi.get("/traces/:traceId", async (c) => {
 
 	const traceId = c.req.param("traceId");
 	const trace = await provider.getTrace(traceId);
-	if (!trace) return c.json({ error: "Trace not found" }, 404);
+	const keys = visibleKeyIds(c);
+	if (!trace || (keys !== undefined && !keys.includes(trace.api_key_id))) {
+		return c.json({ error: "Trace not found" }, 404);
+	}
 
 	const spans = await provider.getSpansForTrace(traceId);
 	return c.json({ trace, spans });

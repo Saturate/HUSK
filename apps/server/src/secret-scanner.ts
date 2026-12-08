@@ -319,7 +319,11 @@ export async function scanLogFiles(): Promise<{
 	}
 }
 
-export async function scanRecentTraces(limit = 20): Promise<{
+/** `apiKeyIds` limits the scan to traces sent with those keys. */
+export async function scanRecentTraces(
+	limit = 20,
+	apiKeyIds?: string[],
+): Promise<{
 	scanner: string;
 	traces_scanned: number;
 	total_findings: number;
@@ -332,11 +336,18 @@ export async function scanRecentTraces(limit = 20): Promise<{
 	}>;
 }> {
 	const db = getDb();
+	const keyMarks = apiKeyIds?.map(() => "?").join(",");
+	const keyCondition =
+		apiKeyIds === undefined
+			? ""
+			: apiKeyIds.length === 0
+				? "WHERE 1 = 0"
+				: `WHERE api_key_id IN (${keyMarks})`;
 	const traces = db
-		.query<{ trace_id: string; project: string | null }, [number]>(
-			"SELECT trace_id, project FROM traces ORDER BY started_at DESC LIMIT ?",
+		.query<{ trace_id: string; project: string | null }, (string | number)[]>(
+			`SELECT trace_id, project FROM traces ${keyCondition} ORDER BY started_at DESC LIMIT ?`,
 		)
-		.all(limit);
+		.all(...(apiKeyIds ?? []), limit);
 
 	// Batch scan: collect all span text across all traces, run one trufflehog call
 	const traceIds = traces.map((t) => t.trace_id);

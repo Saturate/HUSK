@@ -86,6 +86,8 @@ export interface DateRangeOpts {
 	from?: string;
 	to?: string;
 	apiKeyId?: string;
+	/** Only data sent with these keys; undefined means everyone's, empty means none. */
+	apiKeyIds?: string[];
 	project?: string;
 }
 
@@ -185,7 +187,7 @@ export interface TelemetryProvider {
 	getSpansForTrace(traceId: string, kind?: SpanKind): Promise<SpanRow[]>;
 
 	// Aggregation
-	agentCounts(): Promise<AgentCount[]>;
+	agentCounts(opts?: Pick<DateRangeOpts, "apiKeyIds">): Promise<AgentCount[]>;
 	costByProject(opts: DateRangeOpts): Promise<ProjectCost[]>;
 	costByModel(opts: DateRangeOpts): Promise<ModelCost[]>;
 	costByDay(opts: DateRangeOpts): Promise<DailyCost[]>;

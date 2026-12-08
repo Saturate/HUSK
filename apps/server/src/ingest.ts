@@ -1,6 +1,6 @@
 import { getLogger } from "@logtape/logtape";
 import { Hono } from "hono";
-import { bearerKeyMiddleware } from "./auth.js";
+import { keyWithScope } from "./auth.js";
 import { classifyMemory, slugify } from "./compression.js";
 import {
 	MEMORY_TYPES,
@@ -339,7 +339,7 @@ interface IngestBody {
 
 const ingest = new Hono<AppEnv>();
 
-ingest.use("*", bearerKeyMiddleware);
+ingest.use("*", keyWithScope("memory"));
 
 ingest.post("/", async (c) => {
 	const body = await c.req.json<IngestBody>();

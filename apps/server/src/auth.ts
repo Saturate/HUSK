@@ -2,7 +2,9 @@ import type { Context, Next } from "hono";
 import { Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { SignJWT, jwtVerify } from "jose";
+import { z } from "zod";
 import {
+	DEFAULT_KEY_SCOPES,
 	createApiKey,
 	createInvite,
 	createUser,
@@ -14,6 +16,7 @@ import {
 	getOrCreateJwtSecret,
 	getUserById,
 	getUserByUsername,
+	keyScopes,
 	listApiKeys,
 	listInvites,
 	listUsers,
@@ -21,8 +24,8 @@ import {
 	revokeApiKey,
 	updateKeyLastUsed,
 } from "./db.js";
-import type { AppEnv } from "./env.js";
-import type { UserRole } from "./env.js";
+import type { AppEnv, KeyScope } from "./env.js";
+import { KEY_SCOPES, type UserRole } from "./env.js";
 
 export type { ValidatedApiKey } from "./env.js";
 export type { AppEnv } from "./env.js";
@@ -93,6 +96,19 @@ export async function validateBearerKey(
 	return { key };
 }
 
+/** validateBearerKey plus a scope check; `status` is the HTTP status to answer with. */
+export async function validateKeyWithScope(
+	authHeader: string | undefined,
+	scope: KeyScope,
+): Promise<{ key: import("./env.js").ValidatedApiKey } | { error: string; status: 401 | 403 }> {
+	const result = await validateBearerKey(authHeader);
+	if ("error" in result) return { error: result.error, status: 401 };
+	if (!keyScopes(result.key.scopes).includes(scope)) {
+		return { error: `This API key lacks the "${scope}" scope.`, status: 403 };
+	}
+	return result;
+}
+
 // --- Bearer key middleware ---
 
 export async function bearerKeyMiddleware(c: Context<AppEnv>, next: Next) {
@@ -103,6 +119,53 @@ export async function bearerKeyMiddleware(c: Context<AppEnv>, next: Next) {
 
 	c.set("apiKey", result.key);
 	return next();
+}
+
+/** 403 unless the validated key carries `scope`. Use after bearerKeyMiddleware. */
+export function requireKeyScope(scope: KeyScope) {
+	return async (c: Context<AppEnv>, next: Next) => {
+		if (!keyScopes(c.get("apiKey").scopes).includes(scope)) {
+			return c.json({ error: `This API key lacks the "${scope}" scope.` }, 403);
+		}
+		return next();
+	};
+}
+
+/** Bearer key auth plus a scope check, for routes that only keys use. */
+export function keyWithScope(scope: KeyScope) {
+	return async (c: Context<AppEnv>, next: Next) => {
+		const result = await validateBearerKey(c.req.header("Authorization"));
+		if ("error" in result) return c.json({ error: result.error }, 401);
+		if (!keyScopes(result.key.scopes).includes(scope)) {
+			return c.json({ error: `This API key lacks the "${scope}" scope.` }, 403);
+		}
+		c.set("apiKey", result.key);
+		return next();
+	};
+}
+
+/**
+ * For read APIs: a login session, or an API key with the `app` scope acting
+ * as its owner. A key always gets a plain user's role, even an admin's key,
+ * so a leaked desktop key is never an admin credential.
+ */
+export async function sessionOrAppKey(c: Context<AppEnv>, next: Next) {
+	const header = c.req.header("Authorization");
+	if (!getCookie(c, COOKIE_NAME) && header?.startsWith("Bearer husk_")) {
+		const result = await validateBearerKey(header);
+		if ("error" in result) return c.json({ error: result.error }, 401);
+		if (!keyScopes(result.key.scopes).includes("app")) {
+			return c.json({ error: 'This API key lacks the "app" scope.' }, 401);
+		}
+		const owner = getUserById(result.key.user_id);
+		if (!owner) return c.json({ error: "Invalid API key." }, 401);
+		c.set("apiKey", result.key);
+		c.set("userId", owner.id);
+		c.set("username", owner.username);
+		c.set("role", "user");
+		return next();
+	}
+	return jwtMiddleware(c, next);
 }
 
 // --- Session helpers (shared with OAuth) ---
@@ -198,11 +261,15 @@ keys.use("/*", async (c, next) => {
 });
 
 keys.post("/", async (c) => {
-	const body = await c.req.json<{ label?: string; expires_in?: number }>();
+	const body = await c.req.json<{ label?: string; expires_in?: number; scopes?: unknown }>();
 
 	const label = body.label?.trim();
 	if (!label) {
 		return c.json({ error: "Label is required." }, 400);
+	}
+	const scopes = z.array(z.enum(KEY_SCOPES)).min(1).optional().safeParse(body.scopes);
+	if (!scopes.success) {
+		return c.json({ error: `scopes must be a non-empty list of: ${KEY_SCOPES.join(", ")}.` }, 400);
 	}
 
 	const rawKey = `husk_${Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url")}`;
@@ -216,9 +283,13 @@ keys.post("/", async (c) => {
 	}
 
 	const userId = c.get("userId");
-	const id = createApiKey({ userId, label, keyHash, keyPrefix, expiresAt });
+	const keyScopeList = scopes.data ?? DEFAULT_KEY_SCOPES;
+	const id = createApiKey({ userId, label, keyHash, keyPrefix, expiresAt, scopes: keyScopeList });
 
-	return c.json({ id, key: rawKey, label, key_prefix: keyPrefix, expires_at: expiresAt }, 201);
+	return c.json(
+		{ id, key: rawKey, label, key_prefix: keyPrefix, expires_at: expiresAt, scopes: keyScopeList },
+		201,
+	);
 });
 
 keys.get("/me", (c) => {
@@ -231,6 +302,7 @@ keys.get("/me", (c) => {
 		expires_at: key.expires_at,
 		created_at: key.created_at,
 		last_used_at: key.last_used_at,
+		scopes: keyScopes(key.scopes),
 	});
 });
 
@@ -246,6 +318,7 @@ keys.get("/", (c) => {
 			expires_at: k.expires_at,
 			created_at: k.created_at,
 			last_used_at: k.last_used_at,
+			scopes: keyScopes(k.scopes),
 		})),
 	);
 });

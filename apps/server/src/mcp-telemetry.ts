@@ -3,7 +3,14 @@ import { z } from "zod";
 import { getDb } from "./db.js";
 import { scanRecentTraces } from "./secret-scanner.js";
 import { compressTrace, getKnowledgeSpans } from "./span-compression.js";
-import type { SpanRow, TelemetryProvider, TraceRow } from "./telemetry.js";
+import type {
+	DateRangeOpts,
+	SpanKind,
+	SpanRow,
+	TelemetryProvider,
+	TraceQueryOpts,
+	TraceRow,
+} from "./telemetry.js";
 
 function buildDateRange(
 	period: string | undefined,
@@ -25,7 +32,33 @@ function buildDateRange(
 	}
 }
 
-export function registerTelemetryTools(server: McpServer, telemetry: TelemetryProvider): void {
+/**
+ * The provider as seen by one user: queries cover only data sent with their
+ * keys, and other users' traces read as not found.
+ */
+function ownView(telemetry: TelemetryProvider, apiKeyIds: string[]) {
+	const owns = async (traceId: string) => {
+		const trace = await telemetry.getTrace(traceId);
+		return trace && apiKeyIds.includes(trace.api_key_id) ? trace : null;
+	};
+	return {
+		costByProject: (o: DateRangeOpts) => telemetry.costByProject({ ...o, apiKeyIds }),
+		costByModel: (o: DateRangeOpts) => telemetry.costByModel({ ...o, apiKeyIds }),
+		costByDay: (o: DateRangeOpts) => telemetry.costByDay({ ...o, apiKeyIds }),
+		toolUsageStats: (o: DateRangeOpts) => telemetry.toolUsageStats({ ...o, apiKeyIds }),
+		listTraces: (o: TraceQueryOpts) => telemetry.listTraces({ ...o, apiKeyIds }),
+		getTrace: owns,
+		getSpansForTrace: async (traceId: string, kind?: SpanKind): Promise<SpanRow[]> =>
+			(await owns(traceId)) ? telemetry.getSpansForTrace(traceId, kind) : [],
+	};
+}
+
+export function registerTelemetryTools(
+	server: McpServer,
+	telemetry: TelemetryProvider,
+	apiKeyIds: string[],
+): void {
+	const own = ownView(telemetry, apiKeyIds);
 	server.registerTool(
 		"cost_summary",
 		{
@@ -52,19 +85,19 @@ export function registerTelemetryTools(server: McpServer, telemetry: TelemetryPr
 			let data: unknown;
 			switch (args.group_by) {
 				case "project":
-					data = await telemetry.costByProject(opts);
+					data = await own.costByProject(opts);
 					break;
 				case "model":
-					data = await telemetry.costByModel(opts);
+					data = await own.costByModel(opts);
 					break;
 				case "day":
-					data = await telemetry.costByDay(opts);
+					data = await own.costByDay(opts);
 					break;
 				default:
 					data = {
-						by_project: await telemetry.costByProject(opts),
-						by_model: await telemetry.costByModel(opts),
-						by_day: await telemetry.costByDay(opts),
+						by_project: await own.costByProject(opts),
+						by_model: await own.costByModel(opts),
+						by_day: await own.costByDay(opts),
 					};
 					break;
 			}
@@ -93,7 +126,7 @@ export function registerTelemetryTools(server: McpServer, telemetry: TelemetryPr
 		async (args) => {
 			const opts = buildDateRange(args.period, args.from, args.to);
 			if (args.project) opts.project = args.project;
-			const stats = await telemetry.toolUsageStats(opts);
+			const stats = await own.toolUsageStats(opts);
 			return {
 				content: [{ type: "text" as const, text: JSON.stringify(stats, null, 2) }],
 			};
@@ -110,13 +143,13 @@ export function registerTelemetryTools(server: McpServer, telemetry: TelemetryPr
 			},
 		},
 		async (args) => {
-			const trace = await telemetry.getTrace(args.trace_id);
+			const trace = await own.getTrace(args.trace_id);
 			if (!trace) {
 				return {
 					content: [{ type: "text" as const, text: "Trace not found." }],
 				};
 			}
-			const spans = await telemetry.getSpansForTrace(args.trace_id);
+			const spans = await own.getSpansForTrace(args.trace_id);
 			return {
 				content: [
 					{
@@ -149,15 +182,15 @@ export function registerTelemetryTools(server: McpServer, telemetry: TelemetryPr
 			const thirtyDaysAgo = new Date(Date.now() - 30 * 86_400_000).toISOString();
 
 			const [traces, tools, dailyCost] = await Promise.all([
-				telemetry.listTraces({
+				own.listTraces({
 					project: args.project,
 					limit,
 				}),
-				telemetry.toolUsageStats({
+				own.toolUsageStats({
 					project: args.project,
 					from: thirtyDaysAgo,
 				}),
-				telemetry.costByDay({
+				own.costByDay({
 					project: args.project,
 					from: thirtyDaysAgo,
 				}),
@@ -212,7 +245,7 @@ export function registerTelemetryTools(server: McpServer, telemetry: TelemetryPr
 			},
 		},
 		async (args) => {
-			const trace = await telemetry.getTrace(args.trace_id);
+			const trace = await own.getTrace(args.trace_id);
 			if (!trace) {
 				return { content: [{ type: "text" as const, text: "Trace not found." }] };
 			}
@@ -287,7 +320,7 @@ export function registerTelemetryTools(server: McpServer, telemetry: TelemetryPr
 			},
 		},
 		async (args) => {
-			const allSpans = await telemetry.getSpansForTrace(args.trace_id);
+			const allSpans = await own.getSpansForTrace(args.trace_id);
 			let filtered = allSpans;
 
 			if (args.kind) filtered = filtered.filter((s) => s.kind === args.kind);
@@ -328,7 +361,7 @@ export function registerTelemetryTools(server: McpServer, telemetry: TelemetryPr
 			},
 		},
 		async (args) => {
-			const results = await scanRecentTraces(args.limit ?? 50);
+			const results = await scanRecentTraces(args.limit ?? 50, apiKeyIds);
 			return {
 				content: [{ type: "text" as const, text: JSON.stringify(results, null, 2) }],
 			};
@@ -345,7 +378,7 @@ export function registerTelemetryTools(server: McpServer, telemetry: TelemetryPr
 			},
 		},
 		async (args) => {
-			const trace = await telemetry.getTrace(args.trace_id);
+			const trace = await own.getTrace(args.trace_id);
 			if (!trace) {
 				return { content: [{ type: "text" as const, text: "Trace not found." }] };
 			}

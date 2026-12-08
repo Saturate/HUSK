@@ -1,12 +1,12 @@
 import { Hono } from "hono";
-import { jwtMiddleware } from "./auth.js";
+import { sessionOrAppKey } from "./auth.js";
 import { UserScope } from "./db.js";
 import type { AppEnv } from "./env.js";
 import { getGraphProviderOrNull } from "./graph.js";
 
 export const graphApi = new Hono<AppEnv>();
 
-graphApi.use("*", jwtMiddleware);
+graphApi.use("*", sessionOrAppKey);
 
 /**
  * GET /api/graph

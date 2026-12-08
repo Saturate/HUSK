@@ -98,6 +98,12 @@ export function initDb(path?: string): Database {
 		)
 	`);
 
+	// Keys made before scopes existed could ingest and use memory tools.
+	const keyCols = db.query<{ name: string }, []>("PRAGMA table_info(api_keys)").all();
+	if (!keyCols.some((c) => c.name === "scopes")) {
+		db.run("ALTER TABLE api_keys ADD COLUMN scopes TEXT NOT NULL DEFAULT 'ingest,memory'");
+	}
+
 	db.run(`
 		CREATE TABLE IF NOT EXISTS memories (
 			id TEXT PRIMARY KEY,
