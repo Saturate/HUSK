@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { clientAddress } from "./rate-limit.js";
 import { createTestApp, getToken, setupAdmin } from "./test-helpers.js";
 
 describe("rate limiting", () => {
@@ -104,5 +105,22 @@ describe("rate limiting", () => {
 			headers: { Authorization: `Bearer ${token}` },
 		});
 		expect(query.status).not.toBe(429);
+	});
+});
+
+describe("client address for rate limiting", () => {
+	test("a direct client is keyed by its own address, whatever it claims", () => {
+		expect(clientAddress("203.0.113.7", "10.0.0.1")).toBe("203.0.113.7");
+	});
+
+	test("behind a local or private proxy, the address the proxy appended counts", () => {
+		expect(clientAddress("127.0.0.1", "1.2.3.4, 198.51.100.9")).toBe("198.51.100.9");
+		expect(clientAddress("::ffff:172.18.0.3", "198.51.100.9")).toBe("198.51.100.9");
+		expect(clientAddress("10.0.0.5", "198.51.100.9")).toBe("198.51.100.9");
+		expect(clientAddress("::1", undefined)).toBe("::1");
+	});
+
+	test("unknown peer falls back to one shared key", () => {
+		expect(clientAddress(undefined, "198.51.100.9")).toBe("unknown");
 	});
 });

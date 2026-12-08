@@ -1,4 +1,5 @@
 import type { Context, Next } from "hono";
+import { getConnInfo } from "hono/bun";
 
 interface RateLimitOpts {
 	/** Window size in seconds */
@@ -15,7 +16,7 @@ export function resetRateLimiters() {
 }
 
 /**
- * In-memory sliding window rate limiter keyed by client IP.
+ * In-memory sliding window rate limiter keyed by client address.
  * Entries are lazily pruned on each request - no timers needed.
  */
 export function rateLimiter(opts: RateLimitOpts) {
@@ -23,7 +24,7 @@ export function rateLimiter(opts: RateLimitOpts) {
 	allStores.push(hits);
 
 	return async (c: Context, next: Next) => {
-		const key = c.req.header("x-forwarded-for") ?? c.req.header("x-real-ip") ?? "unknown";
+		const key = clientAddress(peerAddress(c), c.req.header("x-forwarded-for"));
 		const now = Date.now();
 		const windowMs = opts.window * 1000;
 
@@ -48,4 +49,37 @@ export function rateLimiter(opts: RateLimitOpts) {
 
 		return next();
 	};
+}
+
+function peerAddress(c: Context): string | undefined {
+	try {
+		return getConnInfo(c).remote.address;
+	} catch {
+		// No Bun server behind this request (tests call app.request directly).
+		return undefined;
+	}
+}
+
+const PRIVATE_V4 = [/^127\./, /^10\./, /^192\.168\./, /^172\.(1[6-9]|2\d|3[01])\./];
+
+function isPrivateAddress(ip: string): boolean {
+	const v4 = ip.startsWith("::ffff:") ? ip.slice(7) : ip;
+	if (PRIVATE_V4.some((r) => r.test(v4))) return true;
+	const lower = ip.toLowerCase();
+	return lower === "::1" || lower.startsWith("fc") || lower.startsWith("fd");
+}
+
+/**
+ * The address to rate-limit by. X-Forwarded-For is only believed when the
+ * connection comes from loopback or a private network, where a reverse proxy
+ * sits; then its last entry, the one that proxy appended, is the client.
+ * Anyone else could put any address in the header.
+ */
+export function clientAddress(peer: string | undefined, forwardedFor: string | undefined): string {
+	if (!peer) return "unknown";
+	if (forwardedFor && isPrivateAddress(peer)) {
+		const last = forwardedFor.split(",").pop()?.trim();
+		if (last) return last;
+	}
+	return peer;
 }
