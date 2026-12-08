@@ -7,7 +7,7 @@ import {
 	writeConfig,
 	defaultConfig,
 } from "../lib/config-writer.js";
-import { setupAdmin, type Credentials } from "../lib/credentials.js";
+import { saveCredentials, setupAdmin } from "../lib/credentials.js";
 import {
 	detectClients,
 	getManualConfig,
@@ -17,11 +17,13 @@ import { generateDockerCompose } from "../lib/docker.js";
 import { paths } from "../lib/paths.js";
 import {
 	ensureServer,
+	readInstalledVersion,
 	startServerDaemon,
 	waitForHealth,
 } from "../lib/server.js";
 import { installService } from "../lib/service.js";
 import { banner, handleCancel } from "../lib/ui.js";
+import { setupCollector } from "./collector-setup.js";
 
 export async function initCommand() {
 	banner();
@@ -107,6 +109,10 @@ async function remoteSetup() {
 		);
 		process.exit(1);
 	}
+
+	saveCredentials({ url: baseUrl, apiKey });
+
+	await setupCollector();
 
 	// MCP registration
 	await registerMcpClients(baseUrl, apiKey);
@@ -398,6 +404,8 @@ export async function advancedLocalSetup(bunPath: string) {
 
 	// --- Install OS service ---
 	installService(bunPath, paths.config);
+
+	await setupCollector(readInstalledVersion());
 
 	// --- MCP registration ---
 	await registerMcpClients(baseUrl, creds.apiKey);

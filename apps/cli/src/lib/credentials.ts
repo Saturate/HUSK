@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { randomBytes } from "node:crypto";
 import * as p from "@clack/prompts";
@@ -9,7 +9,8 @@ import { withSpinner } from "./ui.js";
 const CredentialsSchema = z.object({
 	url: z.string(),
 	apiKey: z.string(),
-	username: z.string(),
+	/** Absent when connecting to a remote server with an existing key. */
+	username: z.string().optional(),
 });
 
 export type Credentials = z.infer<typeof CredentialsSchema>;
@@ -23,9 +24,11 @@ export function readCredentials(): Credentials | null {
 	}
 }
 
-function saveCredentials(creds: Credentials): void {
+/** Owner-only: the file holds the API key. */
+export function saveCredentials(creds: Credentials): void {
 	mkdirSync(dirname(paths.credentials), { recursive: true });
-	writeFileSync(paths.credentials, JSON.stringify(creds, null, 2));
+	writeFileSync(paths.credentials, JSON.stringify(creds, null, 2), { mode: 0o600 });
+	chmodSync(paths.credentials, 0o600);
 }
 
 function generatePassword(): string {

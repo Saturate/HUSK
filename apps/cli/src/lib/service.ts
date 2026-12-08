@@ -7,7 +7,7 @@ import { paths } from "./paths.js";
 
 const LABEL = "io.husk.server";
 
-function escapeXml(s: string): string {
+export function escapeXml(s: string): string {
 	return s
 		.replace(/&/g, "&amp;")
 		.replace(/</g, "&lt;")
@@ -87,7 +87,7 @@ export function installService(bunPath: string, configPath: string): boolean {
 	}
 }
 
-function launchctlBootout(plistPath: string): void {
+export function launchctlBootout(plistPath: string): void {
 	try {
 		const uid = execSync("id -u", { encoding: "utf-8" }).trim();
 		execSync(`launchctl bootout gui/${uid} "${plistPath}"`, {
@@ -103,7 +103,7 @@ function launchctlBootout(plistPath: string): void {
 	}
 }
 
-function launchctlBootstrap(plistPath: string): void {
+export function launchctlBootstrap(plistPath: string): void {
 	const uid = execSync("id -u", { encoding: "utf-8" }).trim();
 	try {
 		execSync(`launchctl bootstrap gui/${uid} "${plistPath}"`, {

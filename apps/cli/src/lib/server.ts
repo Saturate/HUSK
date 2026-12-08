@@ -26,6 +26,11 @@ export function isServerDownloaded(): boolean {
 	return existsSync(join(paths.serverApp, "src", "index.ts"));
 }
 
+/** The installed server's release tag, so the collector matches it. */
+export function readInstalledVersion(): string | undefined {
+	return readVersionInfo()?.version;
+}
+
 function readVersionInfo(): VersionInfo | null {
 	try {
 		return JSON.parse(readFileSync(paths.version, "utf-8"));
