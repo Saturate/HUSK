@@ -52,11 +52,11 @@ jobs:
         run: |
           if [ "${{ inputs.version }}" = "auto" ]; then
             # git-cliff bumped-version returns the tag including prefix
-            FULL_VERSION=$(git-cliff --include-path 'cli/**' --bumped-version --config cli/cliff.toml)
+            FULL_VERSION=$(git-cliff --include-path 'apps/cli/**' --bumped-version --config apps/cli/cliff.toml)
             # Strip the cli/v prefix
             VERSION="${FULL_VERSION#cli/v}"
           else
-            CURRENT=$(node -p "require('./cli/package.json').version")
+            CURRENT=$(node -p "require('./apps/cli/package.json').version")
             IFS='.' read -r MAJOR MINOR PATCH <<< "$CURRENT"
             case "${{ inputs.version }}" in
               major) VERSION="$((MAJOR + 1)).0.0" ;;
@@ -68,17 +68,17 @@ jobs:
           echo "Calculated version: $VERSION"
 
       - name: Generate changelog
-        run: git-cliff --include-path 'cli/**' --config cli/cliff.toml --tag "cli/v${{ steps.version.outputs.version }}" -o cli/CHANGELOG.md
+        run: git-cliff --include-path 'apps/cli/**' --config apps/cli/cliff.toml --tag "cli/v${{ steps.version.outputs.version }}" -o apps/cli/CHANGELOG.md
 
       - name: Bump package.json version
-        working-directory: cli
+        working-directory: apps/cli
         run: npm version "${{ steps.version.outputs.version }}" --no-git-tag-version
 
       - name: Commit, tag, and push
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add cli/package.json cli/CHANGELOG.md
+          git add apps/cli/package.json apps/cli/CHANGELOG.md
           git commit -m "chore(cli): release v${{ steps.version.outputs.version }}"
           git tag "cli/v${{ steps.version.outputs.version }}"
           git push origin HEAD --follow-tags

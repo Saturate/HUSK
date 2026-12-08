@@ -37,10 +37,10 @@ jobs:
         run: bun run build --filter=@husk/web
 
       - name: Build CLI
-        run: cd cli && bun install --frozen-lockfile && bun run build
+        run: cd apps/cli && bun install --frozen-lockfile && bun run build
 
       - name: Install CLI globally
-        run: cd cli && npm install -g .
+        run: cd apps/cli && npm install -g .
 
       - name: Test CLI basics
         run: |
@@ -51,7 +51,7 @@ jobs:
 
       - name: Start server
         run: |
-          cd server
+          cd apps/server
           HUSK_OTLP_AUTH=false HUSK_STORAGE=sqlite-vec HUSK_EMBEDDINGS=transformers bun run src/index.ts &
           for i in $(seq 1 30); do curl -sf http://localhost:3000/health > /dev/null 2>&1 && break; sleep 1; done
 
@@ -75,4 +75,4 @@ jobs:
         env:
           HUSK_URL: http://localhost:3000
           HUSK_API_KEY: ${{ steps.setup.outputs.api_key }}
-        run: bash cli/test/e2e.sh remote
+        run: bash apps/cli/test/e2e.sh remote

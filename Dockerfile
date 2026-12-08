@@ -6,11 +6,11 @@ WORKDIR /app
 # Workspace root deps (cache layer) - include all workspace package.json
 # files so bun can resolve the lockfile correctly
 COPY package.json bun.lock ./
-COPY server/package.json server/package.json
+COPY apps/server/package.json apps/server/package.json
 COPY apps/web/package.json apps/web/package.json
 COPY packages/ui/package.json packages/ui/package.json
 COPY packages/contracts/package.json packages/contracts/package.json
-COPY cli/package.json cli/package.json
+COPY apps/cli/package.json apps/cli/package.json
 COPY plugins/claude-code/package.json plugins/claude-code/package.json
 COPY plugins/opencode/package.json plugins/opencode/package.json
 COPY website/package.json website/package.json
@@ -24,7 +24,7 @@ COPY apps/web/ apps/web/
 RUN cd apps/web && bun run build
 
 # Server source, copied after the UI build so server changes don't rebuild it
-COPY server/ server/
+COPY apps/server/ apps/server/
 
 # ── Stage 2: Production-only deps ────────────────────────────
 FROM oven/bun:1.4.4 AS deps
@@ -32,11 +32,11 @@ FROM oven/bun:1.4.4 AS deps
 WORKDIR /app
 
 COPY package.json bun.lock ./
-COPY server/package.json server/package.json
+COPY apps/server/package.json apps/server/package.json
 COPY apps/web/package.json apps/web/package.json
 COPY packages/ui/package.json packages/ui/package.json
 COPY packages/contracts/package.json packages/contracts/package.json
-COPY cli/package.json cli/package.json
+COPY apps/cli/package.json apps/cli/package.json
 COPY plugins/claude-code/package.json plugins/claude-code/package.json
 COPY plugins/opencode/package.json plugins/opencode/package.json
 COPY website/package.json website/package.json
@@ -49,22 +49,22 @@ FROM oven/bun:1.4.4-alpine
 
 RUN addgroup -S husk && adduser -S husk -G husk && apk add --no-cache su-exec
 
-WORKDIR /app/server
+WORKDIR /app/apps/server
 
 # Workspace root (Bun resolves hoisted deps from here)
 COPY --from=deps /app/package.json /app/package.json
 COPY --from=deps /app/node_modules /app/node_modules
 
 # Server deps (not all packages are hoisted in Bun workspaces)
-COPY --from=deps /app/server/node_modules ./node_modules
-COPY --from=deps /app/server/package.json ./package.json
+COPY --from=deps /app/apps/server/node_modules ./node_modules
+COPY --from=deps /app/apps/server/package.json ./package.json
 
 # Server source and the workspace packages it imports at runtime
-COPY --from=build /app/server/src ./src
+COPY --from=build /app/apps/server/src ./src
 COPY --from=build /app/packages/contracts /app/packages/contracts
-COPY --from=build /app/server/bunfig.toml ./bunfig.toml
+COPY --from=build /app/apps/server/bunfig.toml ./bunfig.toml
 
-# Built UI assets, where the server looks for them (../../apps/web/dist from src/)
+# Built UI assets, where the server looks for them (../../web/dist from apps/server/src/)
 COPY --from=build /app/apps/web/dist /app/apps/web/dist
 
 # SQLite data volume

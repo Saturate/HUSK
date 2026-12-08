@@ -1,5 +1,5 @@
 node_modules/
-server/data/
+apps/server/data/
 *.db
 *.db-wal
 *.db-shm

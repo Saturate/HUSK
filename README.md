@@ -64,7 +64,7 @@ git clone https://github.com/Saturate/HUSK.git
 cd HUSK && bun install
 
 # Fully local, no Docker, no external services:
-HUSK_EMBEDDINGS=transformers HUSK_STORAGE=sqlite-vec bun run server/src/index.ts
+HUSK_EMBEDDINGS=transformers HUSK_STORAGE=sqlite-vec bun run apps/server/src/index.ts
 ```
 
 Open `http://localhost:3000/setup` to create your admin account.

@@ -51,7 +51,7 @@ start_server() {
 	fi
 	say "starting server on $URL (data in $LOCAL_HOME)"
 	(
-		cd "$REPO/server"
+		cd "$REPO/apps/server"
 		HUSK_PORT="$PORT" \
 			HUSK_DB_PATH="$LOCAL_HOME/husk.db" \
 			HUSK_RAW_DIR="$LOCAL_HOME/raw" \

@@ -49,17 +49,17 @@ jobs:
           bun-version-file: .bun-version
 
       - name: Install dependencies
-        working-directory: cli
+        working-directory: apps/cli
         run: bun install --frozen-lockfile
 
       - name: Type check
-        working-directory: cli
+        working-directory: apps/cli
         run: bun run typecheck
 
       - name: Build
-        working-directory: cli
+        working-directory: apps/cli
         run: bun run build
 
       - name: Test
-        working-directory: cli
+        working-directory: apps/cli
         run: bun test

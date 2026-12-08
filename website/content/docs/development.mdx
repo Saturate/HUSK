@@ -18,7 +18,7 @@ docker compose -f docker-compose.dev.yml up -d
 bun install
 
 # Run server with hot reload
-cd server && bun run dev
+cd apps/server && bun run dev
 
 # Optional: web UI with Vite hot reload (proxies the API to :3000)
 cd apps/web && bun run dev
@@ -30,7 +30,7 @@ The dev compose file starts only Qdrant and Ollama — the HUSK server runs dire
 
 ```bash
 bun run test        # every workspace, through Turborepo
-cd server && bun test  # just the server
+cd apps/server && bun test  # just the server
 ```
 
 ## Lint and format
@@ -46,9 +46,12 @@ This runs Biome for linting and formatting.
 ```
 HUSK/
 ├── apps/
-│   └── web/          # Web UI (React + Vite), served by the server
-├── server/           # Main HUSK server (Bun + Hono)
-│   └── src/          # Server source code
+│   ├── server/       # HUSK server (Bun + Hono)
+│   ├── web/          # Web UI (React + Vite), served by the server
+│   └── cli/          # `husk` CLI
+├── packages/
+│   ├── ui/           # Pages and components shared by the web and desktop apps
+│   └── contracts/    # API schemas shared by server and UI
 ├── crates/
 │   └── collector/    # husk-collector (Rust)
 ├── plugins/

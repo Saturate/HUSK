@@ -36,15 +36,15 @@ jobs:
         uses: kenji-miyake/setup-git-cliff@v2
 
       - name: Install dependencies
-        working-directory: cli
+        working-directory: apps/cli
         run: bun install --frozen-lockfile
 
       - name: Build
-        working-directory: cli
+        working-directory: apps/cli
         run: bun run build
 
       - name: Test
-        working-directory: cli
+        working-directory: apps/cli
         run: bun test
 
       - name: Extract version from tag
@@ -54,7 +54,7 @@ jobs:
       - name: Generate release notes
         id: release-notes
         run: |
-          git-cliff --include-path 'cli/**' --config cli/cliff.toml --latest --strip header > RELEASE_NOTES.md
+          git-cliff --include-path 'apps/cli/**' --config apps/cli/cliff.toml --latest --strip header > RELEASE_NOTES.md
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
@@ -64,7 +64,7 @@ jobs:
           body_path: RELEASE_NOTES.md
 
       - name: Publish to npm
-        working-directory: cli
+        working-directory: apps/cli
         run: npm publish --provenance --access public
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

@@ -141,7 +141,7 @@ mountMcp(app);
 // Serve built UI static assets
 // The web app is built into apps/web/dist; Docker images and installs can
 // point elsewhere with HUSK_UI_DIR.
-const uiDir = process.env.HUSK_UI_DIR ?? resolve(import.meta.dir, "../../apps/web/dist");
+const uiDir = process.env.HUSK_UI_DIR ?? resolve(import.meta.dir, "../../web/dist");
 const uiRoot = relative(process.cwd(), uiDir) || ".";
 app.use("/assets/*", serveStatic({ root: uiRoot }));
 app.use("/favicon.svg", serveStatic({ root: uiRoot, path: "favicon.svg" }));

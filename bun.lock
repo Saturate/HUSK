@@ -8,6 +8,49 @@
         "turbo": "2.11.13",
       },
     },
+    "apps/cli": {
+      "name": "@huskai/cli",
+      "version": "0.2.3",
+      "bin": {
+        "husk": "./dist/bin.js",
+      },
+      "dependencies": {
+        "@clack/prompts": "^0.10",
+        "smol-toml": "^1.6.0",
+        "zod": "^4.6.7",
+      },
+      "devDependencies": {
+        "@types/bun": "^1.2.4",
+        "@types/node": "^22",
+        "tsup": "^8",
+        "typescript": "^5.9",
+      },
+    },
+    "apps/server": {
+      "name": "@husk/server",
+      "dependencies": {
+        "@huggingface/transformers": "^3.8.1",
+        "@husk/contracts": "workspace:*",
+        "@logtape/hono": "^2.0.2",
+        "@logtape/logtape": "^2.0.2",
+        "@modelcontextprotocol/sdk": "^1.27.0",
+        "@opentelemetry/otlp-transformer": "^0.219.0",
+        "@qdrant/js-client-rest": "^1.17.0",
+        "hono": "^4.7.5",
+        "jose": "^6.0.11",
+        "smol-toml": "^1.6.0",
+        "sqlite-vec": "^0.1.7-alpha.2",
+        "zod": "^4.3.6",
+      },
+      "devDependencies": {
+        "@biomejs/biome": "^1.9.4",
+        "@types/bun": "^1.2.4",
+        "typescript": "^5.9.3",
+      },
+      "optionalDependencies": {
+        "neo4j-driver": "^5.28.1",
+      },
+    },
     "apps/web": {
       "name": "@husk/web",
       "dependencies": {
@@ -29,24 +72,6 @@
         "tailwindcss": "^4.0.7",
         "typescript": "^5.7.3",
         "vite": "^6.1.0",
-      },
-    },
-    "cli": {
-      "name": "@huskai/cli",
-      "version": "0.2.3",
-      "bin": {
-        "husk": "./dist/bin.js",
-      },
-      "dependencies": {
-        "@clack/prompts": "^0.10",
-        "smol-toml": "^1.6.0",
-        "zod": "^4.6.7",
-      },
-      "devDependencies": {
-        "@types/bun": "^1.2.4",
-        "@types/node": "^22",
-        "tsup": "^8",
-        "typescript": "^5.9",
       },
     },
     "packages/contracts": {
@@ -97,31 +122,6 @@
         "@opencode-ai/plugin": "^1.2.27",
         "@types/node": "^25.5.0",
         "typescript": "^5.9.3",
-      },
-    },
-    "server": {
-      "name": "@husk/server",
-      "dependencies": {
-        "@huggingface/transformers": "^3.8.1",
-        "@husk/contracts": "workspace:*",
-        "@logtape/hono": "^2.0.2",
-        "@logtape/logtape": "^2.0.2",
-        "@modelcontextprotocol/sdk": "^1.27.0",
-        "@opentelemetry/otlp-transformer": "^0.219.0",
-        "@qdrant/js-client-rest": "^1.17.0",
-        "hono": "^4.7.5",
-        "jose": "^6.0.11",
-        "smol-toml": "^1.6.0",
-        "sqlite-vec": "^0.1.7-alpha.2",
-        "zod": "^4.3.6",
-      },
-      "devDependencies": {
-        "@biomejs/biome": "^1.9.4",
-        "@types/bun": "^1.2.4",
-        "typescript": "^5.9.3",
-      },
-      "optionalDependencies": {
-        "neo4j-driver": "^5.28.1",
       },
     },
     "website": {
@@ -300,7 +300,7 @@
 
     "@husk/plugin-claude-code": ["@husk/plugin-claude-code@workspace:plugins/claude-code"],
 
-    "@husk/server": ["@husk/server@workspace:server"],
+    "@husk/server": ["@husk/server@workspace:apps/server"],
 
     "@husk/ui": ["@husk/ui@workspace:packages/ui"],
 
@@ -308,7 +308,7 @@
 
     "@husk/website": ["@husk/website@workspace:website"],
 
-    "@huskai/cli": ["@huskai/cli@workspace:cli"],
+    "@huskai/cli": ["@huskai/cli@workspace:apps/cli"],
 
     "@huskai/opencode": ["@huskai/opencode@workspace:plugins/opencode"],
 
