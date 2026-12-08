@@ -1,5 +1,6 @@
 //! husk-collector: ships AI coding agent session logs to a HUSK server.
 
+pub mod claude_settings;
 pub mod collect;
 pub mod config;
 pub mod cursor;

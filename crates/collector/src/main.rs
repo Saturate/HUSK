@@ -51,6 +51,19 @@ enum Command {
         #[arg(last = true)]
         command: Vec<String>,
     },
+    /// Show (as JSON) or apply the changes that point Claude Code's OTel
+    /// export and status line at this collector
+    ClaudeSettings {
+        /// Write the changes (the previous settings.json is backed up)
+        #[arg(long)]
+        apply: bool,
+        /// Replace an OTel endpoint already set to somewhere else
+        #[arg(long)]
+        replace_endpoint: bool,
+        /// Keep transcripts for 10 years when Claude Code would delete them within one
+        #[arg(long)]
+        keep_transcripts: bool,
+    },
 }
 
 fn main() -> Result<std::process::ExitCode> {
@@ -59,8 +72,41 @@ fn main() -> Result<std::process::ExitCode> {
     if let Command::Statusline { command } = &cli.command {
         return Ok(statusline(command));
     }
+    if let Command::ClaudeSettings {
+        apply,
+        replace_endpoint,
+        keep_transcripts,
+    } = cli.command
+    {
+        claude_settings(
+            apply,
+            husk_collector::claude_settings::Choices {
+                replace_endpoint,
+                keep_transcripts,
+            },
+        )?;
+        return Ok(std::process::ExitCode::SUCCESS);
+    }
     run(cli)?;
     Ok(std::process::ExitCode::SUCCESS)
+}
+
+fn claude_settings(apply: bool, choices: husk_collector::claude_settings::Choices) -> Result<()> {
+    use husk_collector::claude_settings as cs;
+    let exe = std::env::current_exe()
+        .and_then(|p| p.canonicalize())
+        .context("locating husk-collector")?;
+    let plan = cs::plan_for_this_machine(&exe, choices)?;
+    let backup = if apply && !plan.changes.is_empty() {
+        cs::apply(&plan)?
+    } else {
+        None
+    };
+    let mut out = serde_json::to_value(&plan)?;
+    out["applied"] = (apply && !plan.changes.is_empty()).into();
+    out["backup"] = serde_json::to_value(backup)?;
+    println!("{}", serde_json::to_string_pretty(&out)?);
+    Ok(())
 }
 
 fn statusline(command: &[String]) -> std::process::ExitCode {
@@ -138,7 +184,9 @@ async fn run(cli: Cli) -> Result<()> {
             daemon::run(&cfg, opts, shutdown_signal()).await?;
         }
         Command::Status => status::print(&cfg, &srcs).await?,
-        Command::Statusline { .. } => unreachable!("handled before the runtime starts"),
+        Command::Statusline { .. } | Command::ClaudeSettings { .. } => {
+            unreachable!("handled before the runtime starts")
+        }
     }
     Ok(())
 }

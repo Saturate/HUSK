@@ -1,14 +1,6 @@
 import * as p from "@clack/prompts";
-import {
-	LONG_RETENTION_DAYS,
-	RELAY_ENDPOINT,
-	claudeSettingsPath,
-	planClaudeSettings,
-	readClaudeSettings,
-	writeClaudeSettings,
-} from "../lib/claude-settings.js";
+import { LONG_RETENTION_DAYS, claudeSettings } from "../lib/claude-settings.js";
 import { installCollector, installCollectorService } from "../lib/collector.js";
-import { paths } from "../lib/paths.js";
 import { resolveReleaseTag } from "../lib/release.js";
 import { handleCancel } from "../lib/ui.js";
 
@@ -37,58 +29,55 @@ export async function setupCollector(tag?: string): Promise<boolean> {
 }
 
 /**
- * Point Claude Code's OTel export and status line at the collector. Shows the
- * changes and asks first; the previous settings.json is kept as a backup.
+ * Point Claude Code's OTel export and status line at the collector. The
+ * collector computes the changes (`husk-collector claude-settings`); this
+ * asks the questions, shows the list and applies it after a yes.
  */
 async function wireClaudeCode(): Promise<void> {
-	const path = claudeSettingsPath();
-	let current: ReturnType<typeof readClaudeSettings>;
+	let plan: ReturnType<typeof claudeSettings>;
+	const choices = { replaceEndpoint: false, keepTranscripts: false };
 	try {
-		current = readClaudeSettings(path);
+		plan = claudeSettings(choices);
 	} catch (err) {
 		p.log.warning(
-			`Left ${path} alone: it isn't in the expected shape (${err instanceof Error ? err.message : err}).`,
+			`Left Claude Code's settings alone: ${err instanceof Error ? err.message : err}`,
 		);
 		return;
 	}
-	const plan = planClaudeSettings(current, paths.collector);
-	const settings = plan.settings;
-	const changes = [...plan.changes];
 
-	if (plan.otherEndpoint) {
+	if (plan.other_endpoint) {
 		const replace = await p.confirm({
-			message: `Claude Code already exports OTel to ${plan.otherEndpoint}. Send it to the HUSK collector instead?`,
+			message: `Claude Code already exports OTel to ${plan.other_endpoint}. Send it to the HUSK collector instead?`,
 			initialValue: false,
 		});
 		handleCancel(replace);
-		if (replace) {
-			settings.env = { ...settings.env, OTEL_EXPORTER_OTLP_ENDPOINT: RELAY_ENDPOINT };
-			changes.push(`env.OTEL_EXPORTER_OTLP_ENDPOINT=${RELAY_ENDPOINT} (was ${plan.otherEndpoint})`);
-		}
+		choices.replaceEndpoint = replace;
 	}
-
-	if (plan.shortRetention !== null) {
+	if (plan.short_retention !== null) {
 		const keep = await p.confirm({
-			message: `Claude Code deletes transcripts after ${plan.shortRetention} days. Keep them for ${LONG_RETENTION_DAYS} days so HUSK can backfill history?`,
+			message: `Claude Code deletes transcripts after ${plan.short_retention} days. Keep them for ${LONG_RETENTION_DAYS} days so HUSK can backfill history?`,
 			initialValue: true,
 		});
 		handleCancel(keep);
-		if (keep) {
-			settings.cleanupPeriodDays = LONG_RETENTION_DAYS;
-			changes.push(`cleanupPeriodDays=${LONG_RETENTION_DAYS}`);
-		}
+		choices.keepTranscripts = keep;
 	}
+	plan = claudeSettings(choices);
 
-	if (changes.length === 0) {
+	if (plan.changes.length === 0) {
 		p.log.success("Claude Code already sends its telemetry to the collector");
 		return;
 	}
-	p.note(changes.join("\n"), `Changes to ${path}`);
-	const apply = await p.confirm({ message: "Apply these changes to Claude Code's settings?", initialValue: true });
+	p.note(plan.changes.join("\n"), `Changes to ${plan.path}`);
+	const apply = await p.confirm({
+		message: "Apply these changes to Claude Code's settings?",
+		initialValue: true,
+	});
 	handleCancel(apply);
 	if (!apply) return;
 
-	const backup = writeClaudeSettings(path, settings);
-	p.log.success(`Claude Code settings updated${backup ? ` (previous file: ${backup})` : ""}`);
+	const applied = claudeSettings(choices, true);
+	p.log.success(
+		`Claude Code settings updated${applied.backup ? ` (previous file: ${applied.backup})` : ""}`,
+	);
 	p.log.info("Restart running Claude Code sessions to pick up the new settings.");
 }
