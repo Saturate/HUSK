@@ -82,7 +82,6 @@ describe("progressBar", () => {
 
 describe("isServerDownloaded", () => {
 	test("returns false when server dir doesn't contain index.ts", () => {
-		// ~/.husk/server/server/src/index.ts almost certainly doesn't exist in test env
 		expect(isServerDownloaded()).toBe(false);
 	});
 });

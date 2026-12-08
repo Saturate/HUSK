@@ -37,6 +37,12 @@ mock.module("./paths.js", () => ({
 	paths: {
 		home: tempDir,
 		server: join(tempDir, "server"),
+		serverApp: join(tempDir, "server", "apps", "server"),
+		bin: join(tempDir, "bin"),
+		collector: join(tempDir, "bin", "husk-collector"),
+		collectorLog: join(tempDir, "collector.log"),
+		collectorPlist: join(tempDir, "io.husk.collector.plist"),
+		collectorUnit: join(tempDir, "husk-collector.service"),
 		data: join(tempDir, "data"),
 		config: join(tempDir, "husk.toml"),
 		credentials: join(tempDir, "credentials.json"),

@@ -16,7 +16,7 @@ function escapeXml(s: string): string {
 }
 
 export function launchdPlist(bunPath: string, configPath: string): string {
-	const serverDir = `${paths.server}/server`;
+	const serverDir = paths.serverApp;
 	return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -49,7 +49,7 @@ export function launchdPlist(bunPath: string, configPath: string): string {
 }
 
 export function systemdUnit(bunPath: string, configPath: string): string {
-	const serverDir = `${paths.server}/server`;
+	const serverDir = paths.serverApp;
 	return `[Unit]
 Description=HUSK Memory Server
 

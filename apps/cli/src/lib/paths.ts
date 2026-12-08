@@ -5,7 +5,12 @@ const HUSK_HOME = process.env.HUSK_HOME ?? join(homedir(), ".husk");
 
 export const paths = {
 	home: HUSK_HOME,
+	/** Unpacked server release; the runnable app is in apps/server. */
 	server: join(HUSK_HOME, "server"),
+	serverApp: join(HUSK_HOME, "server", "apps", "server"),
+	bin: join(HUSK_HOME, "bin"),
+	collector: join(HUSK_HOME, "bin", "husk-collector"),
+	collectorLog: join(HUSK_HOME, "collector.log"),
 	data: join(HUSK_HOME, "data"),
 	config: join(HUSK_HOME, "husk.toml"),
 	credentials: join(HUSK_HOME, "credentials.json"),
@@ -23,6 +28,7 @@ export const paths = {
 		"LaunchAgents",
 		"io.husk.server.plist",
 	),
+	collectorPlist: join(homedir(), "Library", "LaunchAgents", "io.husk.collector.plist"),
 	systemdUnit: join(
 		homedir(),
 		".config",
@@ -30,4 +36,5 @@ export const paths = {
 		"user",
 		"husk.service",
 	),
+	collectorUnit: join(homedir(), ".config", "systemd", "user", "husk-collector.service"),
 };

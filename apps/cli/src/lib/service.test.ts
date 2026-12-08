@@ -22,8 +22,8 @@ describe("launchdPlist", () => {
 		);
 	});
 
-	test("WorkingDirectory points to server subdir", () => {
-		const expected = `${paths.server}/server`;
+	test("WorkingDirectory is the server app inside the release", () => {
+		const expected = paths.serverApp;
 		expect(plist).toContain(
 			`<key>WorkingDirectory</key>\n\t<string>${expected}</string>`,
 		);
@@ -73,10 +73,8 @@ describe("systemdUnit", () => {
 		expect(unit).toContain(`ExecStart=${bunPath} run src/index.ts`);
 	});
 
-	test("WorkingDirectory points to server subdir", () => {
-		expect(unit).toContain(
-			`WorkingDirectory=${paths.server}/server`,
-		);
+	test("WorkingDirectory is the server app inside the release", () => {
+		expect(unit).toContain(`WorkingDirectory=${paths.serverApp}`);
 	});
 
 	test("Environment sets HUSK_CONFIG", () => {

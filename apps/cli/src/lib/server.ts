@@ -1,18 +1,21 @@
-import { execSync, spawn, type ChildProcess } from "node:child_process";
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import {
 	createWriteStream,
 	existsSync,
 	mkdirSync,
+	mkdtempSync,
 	readFileSync,
+	renameSync,
+	rmSync,
 	unlinkSync,
 	writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import * as p from "@clack/prompts";
 import { paths } from "./paths.js";
+import { assetUrl, downloadVerified, resolveReleaseTag } from "./release.js";
 import { withSpinner } from "./ui.js";
 
-const GITHUB_REPO = "Saturate/HUSK";
 
 interface VersionInfo {
 	version: string;
@@ -20,7 +23,7 @@ interface VersionInfo {
 }
 
 export function isServerDownloaded(): boolean {
-	return existsSync(join(paths.server, "server", "src", "index.ts"));
+	return existsSync(join(paths.serverApp, "src", "index.ts"));
 }
 
 function readVersionInfo(): VersionInfo | null {
@@ -43,84 +46,42 @@ export function progressBar(ratio: number, width = 20): string {
 	return "\u2588".repeat(filled) + "\u2591".repeat(width - filled);
 }
 
-export async function downloadServer(ref = "main"): Promise<void> {
-	const s = p.spinner();
-	s.start("Downloading HUSK server...");
-
-	try {
-		mkdirSync(paths.server, { recursive: true });
-
-		const tarballUrl = `https://github.com/${GITHUB_REPO}/archive/refs/heads/${ref}.tar.gz`;
-		const tarRes = await fetch(tarballUrl, { redirect: "follow" });
-
-		if (!tarRes.ok || !tarRes.body) {
-			throw new Error(`Failed to download from ${tarballUrl}: ${tarRes.status}`);
+/** Download and unpack a server release, replacing any previous install. */
+export async function downloadServer(tag: string): Promise<void> {
+	const version = tag.replace(/^v/, "");
+	await withSpinner(`Downloading HUSK server ${tag}...`, async () => {
+		const parent = dirname(paths.server);
+		mkdirSync(parent, { recursive: true });
+		const staging = mkdtempSync(join(parent, "server-"));
+		try {
+			const tarPath = join(staging, "server.tar.gz");
+			await downloadVerified(assetUrl(tag, `husk-server-${version}.tar.gz`), tarPath);
+			execFileSync("tar", ["xzf", tarPath, "--strip-components=1", "-C", staging], {
+				stdio: "pipe",
+			});
+			unlinkSync(tarPath);
+			rmSync(paths.server, { recursive: true, force: true });
+			renameSync(staging, paths.server);
+		} catch (error) {
+			rmSync(staging, { recursive: true, force: true });
+			throw error;
 		}
-
-		const totalBytes = Number(tarRes.headers.get("content-length")) || 0;
-		const tarPath = join(paths.server, "husk.tar.gz");
-		const fileStream = createWriteStream(tarPath);
-
-		let received = 0;
-		const reader = tarRes.body.getReader();
-
-		while (true) {
-			const { done, value } = await reader.read();
-			if (done) break;
-			const ok = fileStream.write(value);
-			if (!ok) {
-				await new Promise<void>((resolve) => fileStream.once("drain", resolve));
-			}
-			received += value.byteLength;
-
-			if (totalBytes > 0) {
-				const pct = Math.round((received / totalBytes) * 100);
-				s.message(`Downloading HUSK server  ${progressBar(received / totalBytes)} ${pct}%  ${formatBytes(received)} / ${formatBytes(totalBytes)}`);
-			} else {
-				s.message(`Downloading HUSK server  ${formatBytes(received)}`);
-			}
-		}
-
-		await new Promise<void>((resolve, reject) => {
-			fileStream.end(() => resolve());
-			fileStream.on("error", reject);
-		});
-
-		s.message("Extracting...");
-
-		execSync("tar xzf husk.tar.gz --strip-components=1", {
-			cwd: paths.server,
-			stdio: "pipe",
-		});
-		unlinkSync(tarPath);
-
-		const info: VersionInfo = {
-			version: ref,
-			downloadedAt: new Date().toISOString(),
-		};
+		const info: VersionInfo = { version: tag, downloadedAt: new Date().toISOString() };
 		writeFileSync(paths.version, JSON.stringify(info, null, 2));
-
-		s.stop(`Downloaded HUSK server (${formatBytes(received)})`);
-	} catch (error) {
-		s.stop("Download failed");
-		throw error;
-	}
+	});
 }
 
+/** Production dependencies of the server only, pinned by the release's lockfile. */
 export async function installServerDeps(bunPath: string): Promise<void> {
-	const serverDir = join(paths.server, "server");
-	if (!existsSync(join(serverDir, "package.json"))) {
-		throw new Error(
-			`Server package.json not found at ${serverDir}. Download may have failed.`,
-		);
+	if (!existsSync(join(paths.serverApp, "package.json"))) {
+		throw new Error(`Server package.json not found at ${paths.serverApp}. Download may have failed.`);
 	}
-
 	await withSpinner("Installing server dependencies...", async () => {
-		execSync(`${bunPath} install`, {
-			cwd: serverDir,
-			stdio: "pipe",
-			env: { ...process.env, NODE_ENV: "production" },
-		});
+		execFileSync(
+			bunPath,
+			["install", "--frozen-lockfile", "--production", "--filter", "@husk/server"],
+			{ cwd: paths.server, stdio: "pipe", env: { ...process.env, NODE_ENV: "production" } },
+		);
 	});
 }
 
@@ -133,7 +94,7 @@ export async function ensureServer(bunPath: string): Promise<void> {
 		return;
 	}
 
-	await downloadServer();
+	await downloadServer(await resolveReleaseTag());
 	await installServerDeps(bunPath);
 	p.log.success("Server downloaded and ready");
 }
@@ -142,7 +103,7 @@ export function startServerForeground(
 	bunPath: string,
 	configPath: string,
 ): ChildProcess {
-	const serverDir = join(paths.server, "server");
+	const serverDir = paths.serverApp;
 	const child = spawn(bunPath, ["run", "src/index.ts"], {
 		cwd: serverDir,
 		stdio: "inherit",
@@ -158,7 +119,7 @@ export function startServerDaemon(
 	bunPath: string,
 	configPath: string,
 ): number {
-	const serverDir = join(paths.server, "server");
+	const serverDir = paths.serverApp;
 
 	mkdirSync(paths.home, { recursive: true });
 
