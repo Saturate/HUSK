@@ -1,6 +1,7 @@
 import type { RawEvent } from "../raw-archive.js";
 import type { TelemetryProvider } from "../telemetry.js";
 import { parseClaudeCode } from "./claude-code.js";
+import { parseClaudeStatusline } from "./claude-statusline.js";
 import { parseCodex } from "./codex.js";
 import { parseOpenCode } from "./opencode.js";
 import { parsePi } from "./pi.js";
@@ -45,6 +46,7 @@ export async function parseEvents(events: RawEvent[], ctx: ParseContext): Promis
 }
 
 registerParser("claude-code", parseClaudeCode);
+registerParser("claude-code-statusline", parseClaudeStatusline);
 registerParser("codex", parseCodex);
 registerParser("pi", parsePi);
 registerParser("opencode", parseOpenCode);

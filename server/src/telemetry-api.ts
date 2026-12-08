@@ -5,6 +5,7 @@ import { isUniqueViolation } from "./db-errors.js";
 import type { AppEnv } from "./env.js";
 import { handleBlobCheck, handleBlobUpload } from "./ingest-blobs.js";
 import { handleEventsIngest } from "./ingest-events.js";
+import { latestRateLimits } from "./rate-limits.js";
 import { getCachedFindings, scanLogFiles, scanRecentTraces, scanTrace } from "./secret-scanner.js";
 import { getTelemetryProviderOrNull } from "./telemetry.js";
 import { compressTraceIfReady } from "./trace-compression-listener.js";
@@ -276,6 +277,8 @@ queryApi.get("/stats/overview", async (c) => {
 		month: sum(monthCost),
 	});
 });
+
+queryApi.get("/rate-limits", (c) => c.json(latestRateLimits(c.get("userId"))));
 
 queryApi.get("/agents", async (c) => {
 	const provider = getTelemetryProviderOrNull();

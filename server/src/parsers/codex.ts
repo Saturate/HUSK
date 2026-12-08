@@ -1,6 +1,7 @@
 import { getLogger } from "@logtape/logtape";
 import { z } from "zod";
 import { isTransientDbError } from "../db-errors.js";
+import { recordRateLimit, windowForMinutes } from "../rate-limits.js";
 import { deterministicSpanId, traceIdForSession } from "../span-ids.js";
 import type { UpsertSpanParams } from "../span-merge.js";
 import { canWriteTrace } from "../trace-ownership.js";
@@ -25,6 +26,18 @@ const lineSchema = z.looseObject({
 });
 
 const turnContext = z.looseObject({ model: z.string().optional() });
+const limitWindow = z
+	.looseObject({
+		used_percent: z.number(),
+		window_minutes: z.number().int().positive(),
+		resets_at: z.number().int().nullish(),
+	})
+	.nullish()
+	.catch(undefined);
+const tokenCount = z.looseObject({
+	type: z.literal("token_count"),
+	rate_limits: z.looseObject({ primary: limitWindow, secondary: limitWindow }).nullish(),
+});
 const tokenRecord = z.looseObject({
 	response_id: z.string(),
 	usage: z.looseObject({
@@ -119,6 +132,23 @@ export const parseCodex: EventParser = async (events, { provider, apiKeyId }) =>
 				continue;
 			}
 			touched.add(traceId);
+
+			if (line.type === "event_msg") {
+				const tc = tokenCount.safeParse(payload);
+				for (const w of [tc.data?.rate_limits?.primary, tc.data?.rate_limits?.secondary]) {
+					if (!w) continue;
+					recordRateLimit({
+						apiKeyId,
+						agent: "codex",
+						sessionId,
+						window: windowForMinutes(w.window_minutes),
+						usedPercent: w.used_percent,
+						resetsAt: w.resets_at ?? null,
+						observedAt: ts,
+					});
+				}
+				continue;
+			}
 
 			if (line.type === "turn_context") {
 				const ctx = turnContext.safeParse(payload);

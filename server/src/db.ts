@@ -374,6 +374,27 @@ export function initDb(path?: string): Database {
 		)
 	`);
 
+	// Subscription usage windows from Claude Code's status line and Codex
+	// rollouts (rate-limits.ts). dedupe_key makes resent samples a no-op.
+	db.run(`
+		CREATE TABLE IF NOT EXISTS rate_limit_samples (
+			id TEXT PRIMARY KEY,
+			dedupe_key TEXT NOT NULL UNIQUE,
+			api_key_id TEXT NOT NULL,
+			agent TEXT NOT NULL,
+			session_id TEXT,
+			window TEXT NOT NULL,
+			used_percent REAL NOT NULL,
+			resets_at TEXT,
+			used_usd REAL,
+			limit_usd REAL,
+			observed_at TEXT NOT NULL
+		)
+	`);
+	db.run(
+		"CREATE INDEX IF NOT EXISTS idx_rate_limit_samples_latest ON rate_limit_samples(api_key_id, agent, window, observed_at)",
+	);
+
 	// Raw OTel metric data points (lines changed, commits, active time, ...).
 	// dedupe_key makes replayed export batches a no-op.
 	db.run(`

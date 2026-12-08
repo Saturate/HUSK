@@ -45,10 +45,42 @@ enum Command {
     },
     /// Show configuration, server reachability and per-source progress
     Status,
+    /// Claude Code status line hook: records the status JSON for the
+    /// daemon, then runs COMMAND (your own status line) with the same input
+    Statusline {
+        #[arg(last = true)]
+        command: Vec<String>,
+    },
+}
+
+fn main() -> Result<std::process::ExitCode> {
+    let cli = Cli::parse();
+    // Runs every second inside Claude Code: no config, no runtime, no network.
+    if let Command::Statusline { command } = &cli.command {
+        return Ok(statusline(command));
+    }
+    run(cli)?;
+    Ok(std::process::ExitCode::SUCCESS)
+}
+
+fn statusline(command: &[String]) -> std::process::ExitCode {
+    use std::io::Read;
+    let mut input = String::new();
+    let _ = std::io::stdin().read_to_string(&mut input);
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|d| u64::try_from(d.as_millis()).ok())
+        .unwrap_or(0);
+    // Recording is best effort: a broken status line is worse than a missed sample.
+    if let Some(home) = husk_collector::statusline::husk_home() {
+        let _ = husk_collector::statusline::record(&home, &input, now_ms);
+    }
+    husk_collector::statusline::passthrough(command, &input)
 }
 
 #[tokio::main(flavor = "current_thread")]
-async fn main() -> Result<()> {
+async fn run(cli: Cli) -> Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_env("HUSK_LOG")
@@ -57,7 +89,6 @@ async fn main() -> Result<()> {
         .with_writer(std::io::stderr)
         .init();
 
-    let cli = Cli::parse();
     let cfg = config::load(cli.server_url)?;
     let srcs = sources::enabled_sources(&cfg);
 
@@ -107,6 +138,7 @@ async fn main() -> Result<()> {
             daemon::run(&cfg, opts, shutdown_signal()).await?;
         }
         Command::Status => status::print(&cfg, &srcs).await?,
+        Command::Statusline { .. } => unreachable!("handled before the runtime starts"),
     }
     Ok(())
 }
