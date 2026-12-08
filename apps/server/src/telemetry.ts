@@ -1,4 +1,10 @@
-import type { AgentCount, SpanRow, TraceRow } from "@husk/contracts";
+import type {
+	AgentCount,
+	BreakdownDimension,
+	DailyBreakdownRow,
+	SpanRow,
+	TraceRow,
+} from "@husk/contracts";
 import { getLogger } from "@logtape/logtape";
 import type { UpsertSpanParams } from "./span-merge.js";
 
@@ -91,7 +97,13 @@ export interface DateRangeOpts {
 	project?: string;
 }
 
-export type { AgentCount, SpanRow, TraceRow } from "@husk/contracts";
+export type {
+	AgentCount,
+	BreakdownDimension,
+	DailyBreakdownRow,
+	SpanRow,
+	TraceRow,
+} from "@husk/contracts";
 
 /** A session with no span starting or ending for this long counts as ended. */
 export const TRACE_IDLE_MS = 30 * 60 * 1000;
@@ -191,6 +203,7 @@ export interface TelemetryProvider {
 	costByProject(opts: DateRangeOpts): Promise<ProjectCost[]>;
 	costByModel(opts: DateRangeOpts): Promise<ModelCost[]>;
 	costByDay(opts: DateRangeOpts): Promise<DailyCost[]>;
+	dailyBreakdown(opts: DateRangeOpts, by: BreakdownDimension): Promise<DailyBreakdownRow[]>;
 	toolUsageStats(opts: DateRangeOpts): Promise<ToolStats[]>;
 	modelDetails(opts: DateRangeOpts): Promise<ModelDetail[]>;
 

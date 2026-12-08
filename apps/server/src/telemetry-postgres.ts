@@ -1,7 +1,9 @@
 import { type UpsertSpanParams, mergeSpan } from "./span-merge.js";
 import type {
 	AgentCount,
+	BreakdownDimension,
 	CreateSpanParams,
+	DailyBreakdownRow,
 	DailyCost,
 	DateRangeOpts,
 	ModelCost,
@@ -27,6 +29,13 @@ function pgKeyFilter(table: "traces" | "spans", n: number): string {
 		? `trace_id IN (SELECT trace_id FROM traces WHERE api_key_id = ANY($${n}::text[]))`
 		: `api_key_id = ANY($${n}::text[])`;
 }
+
+/** The traces column each breakdown groups by. */
+const BREAKDOWN_COLUMN: Record<BreakdownDimension, string> = {
+	agent: "agent_type",
+	model: "model",
+	project: "project",
+};
 
 export class PostgresTelemetryProvider implements TelemetryProvider {
 	readonly name = "postgres";
@@ -545,12 +554,12 @@ export class PostgresTelemetryProvider implements TelemetryProvider {
 		const { where, params } = this.buildDateFilter(opts);
 		const rows = await this.sql.unsafe(
 			`SELECT
-				started_at::date as date,
+				to_char(started_at::date, 'YYYY-MM-DD') as date,
 				SUM(total_cost_usd) as total_cost_usd,
 				COUNT(*) as session_count,
 				SUM(total_turns) as total_turns
 			 FROM traces ${where}
-			 GROUP BY started_at::date ORDER BY date ASC`,
+			 GROUP BY 1 ORDER BY 1 ASC`,
 			params,
 		);
 		return (rows as Array<Record<string, unknown>>).map((r) => ({
@@ -558,6 +567,35 @@ export class PostgresTelemetryProvider implements TelemetryProvider {
 			total_cost_usd: Number(r.total_cost_usd),
 			session_count: Number(r.session_count),
 			total_turns: Number(r.total_turns),
+		}));
+	}
+
+	async dailyBreakdown(opts: DateRangeOpts, by: BreakdownDimension): Promise<DailyBreakdownRow[]> {
+		const { where, params } = this.buildDateFilter(opts);
+		const column = BREAKDOWN_COLUMN[by];
+		const rows = await this.sql.unsafe(
+			`SELECT
+				to_char(started_at::date, 'YYYY-MM-DD') as date,
+				COALESCE(${column}, 'unknown') as key,
+				SUM(total_cost_usd) as cost_usd,
+				COUNT(*) as sessions,
+				SUM(total_input_tokens) as input_tokens,
+				SUM(total_output_tokens) as output_tokens,
+				SUM(total_cache_read_tokens) as cache_read_tokens,
+				SUM(total_cache_create_tokens) as cache_create_tokens
+			 FROM traces ${where}
+			 GROUP BY 1, 2 ORDER BY 1, 2`,
+			params,
+		);
+		return rows.map((r: Record<string, unknown>) => ({
+			date: String(r.date),
+			key: String(r.key),
+			cost_usd: Number(r.cost_usd),
+			sessions: Number(r.sessions),
+			input_tokens: Number(r.input_tokens),
+			output_tokens: Number(r.output_tokens),
+			cache_read_tokens: Number(r.cache_read_tokens),
+			cache_create_tokens: Number(r.cache_create_tokens),
 		}));
 	}
 

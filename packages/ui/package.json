@@ -10,11 +10,13 @@
 		"./lib/*": "./src/lib/*.ts",
 		"./components/*": "./src/components/*.tsx",
 		"./pages/dashboard": "./src/pages/dashboard/index.ts",
-		"./pages/*": "./src/pages/*.tsx"
+		"./pages/*": "./src/pages/*.tsx",
+		"./lib/design": "./src/lib/design.tsx"
 	},
 	"scripts": {
 		"typecheck": "tsc --noEmit",
-		"lint": "biome check ."
+		"lint": "biome check .",
+		"test": "bun test"
 	},
 	"dependencies": {
 		"@husk/contracts": "workspace:*",
@@ -24,6 +26,10 @@
 		"@tanstack/react-table": "^8.21.3",
 		"class-variance-authority": "^0.7.1",
 		"clsx": "^2.1.1",
+		"d3-array": "3.2.4",
+		"d3-scale": "4.0.2",
+		"d3-shape": "3.2.0",
+		"d3-time": "3.1.0",
 		"lucide-react": "^0.474.0",
 		"radix-ui": "^1.4.3",
 		"react-force-graph-2d": "^1.29.1",
@@ -36,6 +42,10 @@
 	},
 	"devDependencies": {
 		"@biomejs/biome": "^1.9.4",
+		"@types/d3-array": "3",
+		"@types/d3-scale": "4",
+		"@types/d3-shape": "3",
+		"@types/d3-time": "3",
 		"@types/react": "^19.0.8",
 		"@types/react-dom": "^19.0.3",
 		"typescript": "^5.7.3"

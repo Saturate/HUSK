@@ -84,3 +84,18 @@ export const sourceSummarySchema = z.object({
 	last_seen: z.string(),
 });
 export type SourceSummary = z.infer<typeof sourceSummarySchema>;
+
+/** GET /telemetry/stats/daily-breakdown: one row per day and agent or model (days without data are absent). */
+export const dailyBreakdownRowSchema = z.object({
+	date: z.string(),
+	key: z.string(),
+	cost_usd: z.number(),
+	sessions: z.number(),
+	input_tokens: z.number(),
+	output_tokens: z.number(),
+	cache_read_tokens: z.number(),
+	cache_create_tokens: z.number(),
+});
+export type DailyBreakdownRow = z.infer<typeof dailyBreakdownRowSchema>;
+export const breakdownDimensionSchema = z.enum(["agent", "model", "project"]);
+export type BreakdownDimension = z.infer<typeof breakdownDimensionSchema>;

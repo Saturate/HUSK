@@ -1,4 +1,5 @@
 import { type ApiKey, api } from "@husk/ui/api";
+import { DesignSwitch } from "@husk/ui/components/design-switch";
 import { Button } from "@husk/ui/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@husk/ui/components/ui/card";
 import { cn } from "@husk/ui/lib/utils";
@@ -13,6 +14,15 @@ export function SettingsPage() {
 	return (
 		<>
 			<h2 className="mb-6 text-2xl font-semibold">Settings</h2>
+
+			<section className="mb-8">
+				<h3 className="mb-1 text-lg font-medium">Design</h3>
+				<p className="mb-4 text-sm text-muted-foreground">
+					Two directions for sessions and charts, built side by side. Switch to compare them on your
+					own data.
+				</p>
+				<DesignSwitch />
+			</section>
 
 			<HooksConfigSection />
 

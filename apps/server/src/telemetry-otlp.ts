@@ -3,7 +3,9 @@ import type { UpsertSpanParams } from "./span-merge.js";
 import { SqliteTelemetryProvider } from "./telemetry-sqlite.js";
 import type {
 	AgentCount,
+	BreakdownDimension,
 	CreateSpanParams,
+	DailyBreakdownRow,
 	DailyCost,
 	DateRangeOpts,
 	ModelCost,
@@ -204,6 +206,10 @@ export class OtlpTelemetryProvider implements TelemetryProvider {
 
 	costByProject(opts: DateRangeOpts): Promise<ProjectCost[]> {
 		return this.sqlite.costByProject(opts);
+	}
+
+	dailyBreakdown(opts: DateRangeOpts, by: BreakdownDimension): Promise<DailyBreakdownRow[]> {
+		return this.sqlite.dailyBreakdown(opts, by);
 	}
 
 	costByModel(opts: DateRangeOpts): Promise<ModelCost[]> {

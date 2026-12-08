@@ -11,6 +11,13 @@ export function formatBytes(n: number): string {
 	return `${n} B`;
 }
 
+/** Short money for axis ticks: $0, $12, $1.2K. */
+export function formatMoneyCompact(usd: number): string {
+	if (usd >= 1000) return `$${(usd / 1000).toFixed(usd >= 10_000 ? 0 : 1)}K`;
+	if (usd >= 10 || usd === 0) return `$${Math.round(usd)}`;
+	return `$${usd.toFixed(2)}`;
+}
+
 export function formatTokens(n: number): string {
 	if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
 	if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;

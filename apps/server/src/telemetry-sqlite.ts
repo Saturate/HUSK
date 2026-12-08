@@ -2,7 +2,9 @@ import { getDb } from "./db.js";
 import { type UpsertSpanParams, mergeSpan } from "./span-merge.js";
 import type {
 	AgentCount,
+	BreakdownDimension,
 	CreateSpanParams,
+	DailyBreakdownRow,
 	DailyCost,
 	DateRangeOpts,
 	ModelCost,
@@ -35,6 +37,13 @@ function keyFilter(
 		params: apiKeyIds,
 	};
 }
+
+/** The traces column each breakdown groups by. */
+const BREAKDOWN_COLUMN: Record<BreakdownDimension, string> = {
+	agent: "agent_type",
+	model: "model",
+	project: "project",
+};
 
 export class SqliteTelemetryProvider implements TelemetryProvider {
 	readonly name = "sqlite";
@@ -538,6 +547,28 @@ export class SqliteTelemetryProvider implements TelemetryProvider {
 				 ${where}
 				 GROUP BY date(started_at)
 				 ORDER BY date ASC`,
+			)
+			.all(...params);
+	}
+
+	async dailyBreakdown(opts: DateRangeOpts, by: BreakdownDimension): Promise<DailyBreakdownRow[]> {
+		const { where, params } = this.buildDateFilter(opts, "started_at");
+		const column = BREAKDOWN_COLUMN[by];
+		return getDb()
+			.query<DailyBreakdownRow, (string | number)[]>(
+				`SELECT
+					date(started_at) as date,
+					COALESCE(${column}, 'unknown') as key,
+					SUM(total_cost_usd) as cost_usd,
+					COUNT(*) as sessions,
+					SUM(total_input_tokens) as input_tokens,
+					SUM(total_output_tokens) as output_tokens,
+					SUM(total_cache_read_tokens) as cache_read_tokens,
+					SUM(total_cache_create_tokens) as cache_create_tokens
+				 FROM traces
+				 ${where}
+				 GROUP BY date(started_at), COALESCE(${column}, 'unknown')
+				 ORDER BY date ASC, key ASC`,
 			)
 			.all(...params);
 	}

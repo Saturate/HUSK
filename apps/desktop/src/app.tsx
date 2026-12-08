@@ -1,5 +1,6 @@
 import { configureApi } from "@husk/ui/api";
 import { Button } from "@husk/ui/components/ui/button";
+import { DesignProvider } from "@husk/ui/lib/design";
 import { cn } from "@husk/ui/lib/utils";
 import { DashboardPage } from "@husk/ui/pages/dashboard";
 import { SourcesPage } from "@husk/ui/pages/sources";
@@ -106,7 +107,9 @@ function Root() {
 export function App() {
 	return (
 		<QueryClientProvider client={queryClient}>
-			<Root />
+			<DesignProvider>
+				<Root />
+			</DesignProvider>
 		</QueryClientProvider>
 	);
 }

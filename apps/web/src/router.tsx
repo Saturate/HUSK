@@ -12,6 +12,7 @@ import { WebSourcesPage } from "@/pages/sources";
 import { WebTracingPage } from "@/pages/tracing";
 import { UsersPage } from "@/pages/users";
 import { AuthError, SetupRequiredError } from "@husk/ui/api";
+import { DesignProvider } from "@husk/ui/lib/design";
 import { DashboardPage } from "@husk/ui/pages/dashboard";
 import { GraphPage } from "@husk/ui/pages/graph";
 import { MemoriesPage } from "@husk/ui/pages/memories";
@@ -49,43 +50,45 @@ export function App() {
 	return (
 		<QueryClientProvider client={queryClient}>
 			<ThemeProvider>
-				<BrowserRouter>
-					<AuthProvider>
-						<Routes>
-							<Route path="/setup" element={<SetupPage />} />
-							<Route path="/login" element={<LoginPage />} />
-							<Route path="/invite/:token" element={<InvitePage />} />
-							<Route element={<ProtectedRoute />}>
-								{/* Knowledge renders its own full-screen layout */}
-								<Route path="/knowledge" element={<KnowledgePage />} />
-								<Route
-									element={
-										<AppLayout>
-											<Outlet />
-										</AppLayout>
-									}
-								>
-									<Route path="/dashboard" element={<DashboardPage />} />
-									<Route path="/tracing" element={<WebTracingPage />} />
-									<Route path="/tracing/:traceId" element={<TraceDetailPage />} />
-									<Route path="/sources" element={<WebSourcesPage />} />
-									<Route path="/projects" element={<ProjectsPage />} />
-									<Route path="/models" element={<ModelsPage />} />
-									<Route path="/secrets" element={<SecretsPage />} />
-									<Route path="/keys" element={<KeysPage />} />
-									<Route path="/memories" element={<MemoriesPage />} />
-									<Route path="/graph" element={<GraphPage />} />
-									<Route path="/timeline" element={<TimelinePage />} />
-									<Route path="/workspaces" element={<WorkspacesPage />} />
-									<Route path="/users" element={<UsersPage />} />
-									<Route path="/settings" element={<SettingsPage />} />
-									<Route path="/admin-settings" element={<ServerSettingsPage />} />
+				<DesignProvider>
+					<BrowserRouter>
+						<AuthProvider>
+							<Routes>
+								<Route path="/setup" element={<SetupPage />} />
+								<Route path="/login" element={<LoginPage />} />
+								<Route path="/invite/:token" element={<InvitePage />} />
+								<Route element={<ProtectedRoute />}>
+									{/* Knowledge renders its own full-screen layout */}
+									<Route path="/knowledge" element={<KnowledgePage />} />
+									<Route
+										element={
+											<AppLayout>
+												<Outlet />
+											</AppLayout>
+										}
+									>
+										<Route path="/dashboard" element={<DashboardPage />} />
+										<Route path="/tracing" element={<WebTracingPage />} />
+										<Route path="/tracing/:traceId" element={<TraceDetailPage />} />
+										<Route path="/sources" element={<WebSourcesPage />} />
+										<Route path="/projects" element={<ProjectsPage />} />
+										<Route path="/models" element={<ModelsPage />} />
+										<Route path="/secrets" element={<SecretsPage />} />
+										<Route path="/keys" element={<KeysPage />} />
+										<Route path="/memories" element={<MemoriesPage />} />
+										<Route path="/graph" element={<GraphPage />} />
+										<Route path="/timeline" element={<TimelinePage />} />
+										<Route path="/workspaces" element={<WorkspacesPage />} />
+										<Route path="/users" element={<UsersPage />} />
+										<Route path="/settings" element={<SettingsPage />} />
+										<Route path="/admin-settings" element={<ServerSettingsPage />} />
+									</Route>
 								</Route>
-							</Route>
-							<Route path="*" element={<Navigate to="/dashboard" replace />} />
-						</Routes>
-					</AuthProvider>
-				</BrowserRouter>
+								<Route path="*" element={<Navigate to="/dashboard" replace />} />
+							</Routes>
+						</AuthProvider>
+					</BrowserRouter>
+				</DesignProvider>
 			</ThemeProvider>
 		</QueryClientProvider>
 	);

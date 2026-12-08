@@ -1,5 +1,7 @@
 import type {
 	AgentCount,
+	BreakdownDimension,
+	DailyBreakdownRow,
 	KeyScope,
 	RateLimit,
 	SourceSummary,
@@ -665,6 +667,12 @@ export const api = {
 		if (to) params.set("to", to);
 		const qs = params.toString();
 		return request<DailyCost[]>(`/telemetry/stats/daily${qs ? `?${qs}` : ""}`);
+	},
+
+	getDailyBreakdown(by: BreakdownDimension, from: string, allUsers = false) {
+		const params = new URLSearchParams({ by, from });
+		if (allUsers) params.set("all", "1");
+		return request<DailyBreakdownRow[]>(`/telemetry/stats/daily-breakdown?${params}`);
 	},
 
 	getAgents(allUsers = false) {

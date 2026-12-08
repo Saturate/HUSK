@@ -1,3 +1,4 @@
+import { breakdownDimensionSchema } from "@husk/contracts";
 import { getLogger } from "@logtape/logtape";
 import { type Context, Hono } from "hono";
 import { keyWithScope, requireRole, sessionOrAppKey } from "./auth.js";
@@ -366,6 +367,23 @@ queryApi.get("/stats/models/detail", async (c) => {
 			to: to ?? undefined,
 			apiKeyIds: visibleKeyIds(c),
 		}),
+	);
+});
+
+queryApi.get("/stats/daily-breakdown", async (c) => {
+	const provider = getTelemetryProviderOrNull();
+	if (!provider) return c.json({ error: "Telemetry not configured" }, 503);
+	const by = breakdownDimensionSchema.safeParse(c.req.query("by") ?? "agent");
+	if (!by.success) return c.json({ error: "by must be agent, model or project" }, 400);
+	return c.json(
+		await provider.dailyBreakdown(
+			{
+				from: c.req.query("from") ?? undefined,
+				to: c.req.query("to") ?? undefined,
+				apiKeyIds: visibleKeyIds(c),
+			},
+			by.data,
+		),
 	);
 });
 
