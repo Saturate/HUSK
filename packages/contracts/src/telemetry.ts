@@ -43,6 +43,43 @@ export type SessionStats = z.infer<typeof sessionStatsSchema>;
 export const sessionRowSchema = traceRowSchema.extend(sessionStatsSchema.shape);
 export type SessionRow = z.infer<typeof sessionRowSchema>;
 
+/**
+ * One span as the session view needs it: prompt, reply, subagent and
+ * compaction text in full, tool input cut to a preview. Tool output and the
+ * full input come from GET /telemetry/sessions/:traceId/spans/:spanId.
+ */
+export const sessionEventSchema = z.object({
+	span_id: z.string(),
+	parent_span_id: z.string().nullable(),
+	kind: z.string(),
+	name: z.string(),
+	tool_name: z.string().nullable(),
+	status: z.string(),
+	started_at: z.string(),
+	ended_at: z.string().nullable(),
+	duration_ms: z.number().nullable(),
+	model: z.string().nullable(),
+	input_tokens: z.number().nullable(),
+	output_tokens: z.number().nullable(),
+	cache_read_tokens: z.number().nullable(),
+	cache_create_tokens: z.number().nullable(),
+	cost_usd: z.number().nullable(),
+	exit_code: z.number().nullable(),
+	linked_trace_id: z.string().nullable(),
+	text: z.string().nullable(),
+	input_preview: z.string().nullable(),
+	has_output: z.boolean(),
+});
+export type SessionEvent = z.infer<typeof sessionEventSchema>;
+
+/** GET /telemetry/sessions/:traceId/events (startup notifications are counted, not listed). */
+export const sessionDetailSchema = z.object({
+	session: sessionRowSchema,
+	events: z.array(sessionEventSchema),
+	notification_count: z.number(),
+});
+export type SessionDetail = z.infer<typeof sessionDetailSchema>;
+
 export const spanRowSchema = z.object({
 	id: z.string(),
 	trace_id: z.string(),

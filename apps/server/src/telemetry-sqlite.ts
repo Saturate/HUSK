@@ -1,4 +1,5 @@
 import { getDb } from "./db.js";
+import { SESSION_EVENT_COLUMNS, type SessionEventRow, toSessionEvent } from "./session-events.js";
 import {
 	SESSION_STATS_COLUMNS,
 	type SessionStatsRow,
@@ -16,6 +17,7 @@ import type {
 	DateRangeOpts,
 	ModelCost,
 	ProjectCost,
+	SessionEvent,
 	SessionStats,
 	SpanKind,
 	SpanRow,
@@ -384,6 +386,32 @@ export class SqliteTelemetryProvider implements TelemetryProvider {
 		const byId = new Map(rows.map((r) => [r.trace_id, r]));
 		const times = new Map(traces.map((t) => [t.trace_id, t]));
 		return traceIds.map((id) => toSessionStats(id, byId.get(id), times.get(id)));
+	}
+
+	async sessionEvents(
+		traceId: string,
+	): Promise<{ events: SessionEvent[]; notificationCount: number }> {
+		const db = getDb();
+		const rows = db
+			.query<SessionEventRow, [string]>(
+				`SELECT ${SESSION_EVENT_COLUMNS} FROM spans
+				 WHERE trace_id = ? AND kind != 'notification' ORDER BY started_at ASC, rowid ASC`,
+			)
+			.all(traceId);
+		const notes = db
+			.query<{ n: number }, [string]>(
+				"SELECT COUNT(*) AS n FROM spans WHERE trace_id = ? AND kind = 'notification'",
+			)
+			.get(traceId);
+		return { events: rows.map(toSessionEvent), notificationCount: notes?.n ?? 0 };
+	}
+
+	async getSpan(traceId: string, spanId: string): Promise<SpanRow | null> {
+		return (
+			getDb()
+				.query<SpanRow, [string, string]>("SELECT * FROM spans WHERE trace_id = ? AND span_id = ?")
+				.get(traceId, spanId) ?? null
+		);
 	}
 
 	async getSpanTraceIds(spanId: string): Promise<string[]> {

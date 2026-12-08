@@ -2,6 +2,7 @@ import type {
 	AgentCount,
 	BreakdownDimension,
 	DailyBreakdownRow,
+	SessionEvent,
 	SessionStats,
 	SpanRow,
 	TitleSource,
@@ -105,6 +106,7 @@ export type {
 	AgentCount,
 	BreakdownDimension,
 	DailyBreakdownRow,
+	SessionEvent,
 	SessionStats,
 	SpanRow,
 	TitleSource,
@@ -207,6 +209,9 @@ export interface TelemetryProvider {
 	getTrace(traceId: string): Promise<TraceRow | null>;
 	listTraces(opts: TraceQueryOpts): Promise<TraceRow[]>;
 	sessionStats(traceIds: string[]): Promise<SessionStats[]>;
+	/** Spans for the session view, oldest first, without startup notifications. */
+	sessionEvents(traceId: string): Promise<{ events: SessionEvent[]; notificationCount: number }>;
+	getSpan(traceId: string, spanId: string): Promise<SpanRow | null>;
 	getSpansForTrace(traceId: string, kind?: SpanKind): Promise<SpanRow[]>;
 
 	// Aggregation

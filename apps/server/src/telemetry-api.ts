@@ -1,4 +1,4 @@
-import { type SessionRow, breakdownDimensionSchema } from "@husk/contracts";
+import { type SessionDetail, type SessionRow, breakdownDimensionSchema } from "@husk/contracts";
 import { getLogger } from "@logtape/logtape";
 import { type Context, Hono } from "hono";
 import { keyWithScope, requireRole, sessionOrAppKey } from "./auth.js";
@@ -10,7 +10,7 @@ import { handleEventsIngest } from "./ingest-events.js";
 import { latestRateLimits } from "./rate-limits.js";
 import { getCachedFindings, scanLogFiles, scanRecentTraces, scanTrace } from "./secret-scanner.js";
 import { listSources } from "./sources-summary.js";
-import { getTelemetryProviderOrNull } from "./telemetry.js";
+import { type TelemetryProvider, getTelemetryProviderOrNull } from "./telemetry.js";
 import { compressTraceIfReady } from "./trace-compression-listener.js";
 import { type TraceAccess, canWriteTrace, traceAccess } from "./trace-ownership.js";
 
@@ -445,6 +445,40 @@ queryApi.get("/sessions", async (c) => {
 		return s ? [{ ...t, ...s }] : [];
 	});
 	return c.json(rows);
+});
+
+async function visibleTrace(c: Context<AppEnv>, provider: TelemetryProvider, traceId: string) {
+	const trace = await provider.getTrace(traceId);
+	const keys = visibleKeyIds(c);
+	if (!trace || (keys !== undefined && !keys.includes(trace.api_key_id))) return null;
+	return trace;
+}
+
+queryApi.get("/sessions/:traceId/events", async (c) => {
+	const provider = getTelemetryProviderOrNull();
+	if (!provider) return c.json({ error: "Telemetry not configured" }, 503);
+	const trace = await visibleTrace(c, provider, c.req.param("traceId"));
+	if (!trace) return c.json({ error: "Session not found" }, 404);
+
+	const [stats] = await provider.sessionStats([trace.trace_id]);
+	const { events, notificationCount } = await provider.sessionEvents(trace.trace_id);
+	if (!stats) return c.json({ error: "Session not found" }, 404);
+	const detail: SessionDetail = {
+		session: { ...trace, ...stats },
+		events,
+		notification_count: notificationCount,
+	};
+	return c.json(detail);
+});
+
+queryApi.get("/sessions/:traceId/spans/:spanId", async (c) => {
+	const provider = getTelemetryProviderOrNull();
+	if (!provider) return c.json({ error: "Telemetry not configured" }, 503);
+	const trace = await visibleTrace(c, provider, c.req.param("traceId"));
+	if (!trace) return c.json({ error: "Session not found" }, 404);
+	const span = await provider.getSpan(trace.trace_id, c.req.param("spanId"));
+	if (!span) return c.json({ error: "Span not found" }, 404);
+	return c.json(span);
 });
 
 queryApi.get("/traces/:traceId", async (c) => {

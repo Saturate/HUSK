@@ -1,0 +1,140 @@
+import { describe, expect, test } from "bun:test";
+import type { SessionEvent } from "@husk/contracts";
+import { type ChatItem, buildConversation, findMatches } from "./conversation";
+
+let clock = Date.parse("2026-12-01T10:00:00Z");
+
+function ev(kind: string, id: string, over: Partial<SessionEvent> = {}): SessionEvent {
+	clock += 1000;
+	return {
+		span_id: id,
+		parent_span_id: null,
+		kind,
+		name: kind,
+		tool_name: null,
+		status: "ok",
+		started_at: new Date(clock).toISOString(),
+		ended_at: null,
+		duration_ms: null,
+		model: null,
+		input_tokens: null,
+		output_tokens: null,
+		cache_read_tokens: null,
+		cache_create_tokens: null,
+		cost_usd: null,
+		exit_code: null,
+		linked_trace_id: null,
+		text: null,
+		input_preview: null,
+		has_output: false,
+		...over,
+	};
+}
+
+function wait(ms: number) {
+	clock += ms;
+}
+
+function shape(items: ChatItem[]): string[] {
+	return items.map((i) => (i.type === "tools" ? `tools:${i.events.length}` : i.type));
+}
+
+describe("buildConversation", () => {
+	test("splits on prompts, folds tool runs and keeps replies in order", () => {
+		clock = Date.parse("2026-12-01T10:00:00Z");
+		const events = [
+			ev("prompt", "p1", { text: "fix it" }),
+			ev("turn", "t1", { cost_usd: 0.25, input_tokens: 10, cache_read_tokens: 90 }),
+			ev("tool", "a", { parent_span_id: "t1", tool_name: "Bash" }),
+			ev("tool", "b", { parent_span_id: "t1", tool_name: "Read", status: "error" }),
+			ev("turn", "t2", { cost_usd: 0.5 }),
+			ev("reply", "r1", { parent_span_id: "t2", text: "Looking" }),
+			ev("tool", "c", { parent_span_id: "t2", tool_name: "Edit" }),
+			ev("reply", "r2", { parent_span_id: "t2", text: "Done" }),
+			ev("prompt", "p2", { text: "thanks" }),
+			ev("turn", "t3", { cost_usd: 0.1 }),
+			ev("reply", "r3", { parent_span_id: "t3", text: "np" }),
+		];
+		const [first, second] = buildConversation(events);
+		expect(first?.prompt?.text).toBe("fix it");
+		expect(shape(first?.items ?? [])).toEqual(["tools:2", "reply", "tools:1", "reply"]);
+		expect(first?.stats).toMatchObject({
+			turns: 2,
+			tools: 3,
+			errors: 1,
+			costUsd: 0.75,
+			contextPeak: 100,
+		});
+		expect(first?.stats.durationMs).toBe(7000);
+		expect(second?.prompt?.text).toBe("thanks");
+		expect(shape(second?.items ?? [])).toEqual(["reply"]);
+	});
+
+	test("work before the first prompt goes in an exchange without a prompt", () => {
+		clock = Date.parse("2026-12-01T10:00:00Z");
+		const [only] = buildConversation([ev("turn", "t"), ev("reply", "r", { parent_span_id: "t" })]);
+		expect(only?.prompt).toBeNull();
+		expect(shape(only?.items ?? [])).toEqual(["reply"]);
+	});
+
+	test("subagent work nests under the subagent and counts toward the exchange cost", () => {
+		clock = Date.parse("2026-12-01T10:00:00Z");
+		const events = [
+			ev("prompt", "p"),
+			ev("turn", "t1", { cost_usd: 1 }),
+			ev("subagent", "sa", { parent_span_id: "t1", name: "subagent/Explore", text: "look around" }),
+			ev("turn", "st1", { parent_span_id: "sa", cost_usd: 0.2 }),
+			ev("tool", "st1a", { parent_span_id: "st1", tool_name: "Grep" }),
+			ev("reply", "st1r", { parent_span_id: "st1", text: "found it" }),
+			ev("reply", "r", { parent_span_id: "t1", text: "the subagent found it" }),
+		];
+		const [ex] = buildConversation(events);
+		expect(shape(ex?.items ?? [])).toEqual(["subagent", "reply"]);
+		const sub = ex?.items[0];
+		if (sub?.type !== "subagent") throw new Error("expected a subagent item");
+		expect(shape(sub.children)).toEqual(["tools:1", "reply"]);
+		expect(sub.stats).toMatchObject({ turns: 1, tools: 1, costUsd: 0.2 });
+		expect(ex?.stats).toMatchObject({ turns: 2, tools: 1, costUsd: 1.2 });
+	});
+
+	test("idle gaps over five minutes become gap items; compactions stay in line", () => {
+		clock = Date.parse("2026-12-01T10:00:00Z");
+		const p = ev("prompt", "p");
+		const t = ev("turn", "t");
+		const r1 = ev("reply", "r1", { parent_span_id: "t" });
+		wait(20 * 60_000);
+		const c = ev("compaction", "c", { text: "summary" });
+		const r2 = ev("reply", "r2", { parent_span_id: "t" });
+		const [ex] = buildConversation([p, t, r1, c, r2]);
+		expect(shape(ex?.items ?? [])).toEqual(["reply", "gap", "compaction", "reply"]);
+		const gap = ex?.items[1];
+		expect(gap?.type === "gap" && gap.ms).toBe(20 * 60_000 + 1000);
+	});
+
+	test("a gap before a prompt is kept on the exchange", () => {
+		clock = Date.parse("2026-12-01T10:00:00Z");
+		const a = ev("prompt", "p1");
+		wait(10 * 60_000);
+		const b = ev("prompt", "p2");
+		const [, second] = buildConversation([a, b]);
+		expect(second?.gapBeforeMs).toBe(10 * 60_000 + 1000);
+	});
+});
+
+describe("findMatches", () => {
+	test("finds prompts, replies and tool inputs, case-insensitively, in order", () => {
+		clock = Date.parse("2026-12-01T10:00:00Z");
+		const exchanges = buildConversation([
+			ev("prompt", "p", { text: "Deploy the API" }),
+			ev("turn", "t"),
+			ev("tool", "x", { parent_span_id: "t", tool_name: "Bash", input_preview: "curl api/health" }),
+			ev("reply", "r", { parent_span_id: "t", text: "The API is up" }),
+		]);
+		expect(findMatches(exchanges, "api")).toEqual([
+			{ spanId: "p", containers: [] },
+			{ spanId: "x", containers: ["x"] },
+			{ spanId: "r", containers: [] },
+		]);
+		expect(findMatches(exchanges, "  ")).toEqual([]);
+	});
+});

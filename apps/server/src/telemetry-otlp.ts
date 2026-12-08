@@ -10,6 +10,7 @@ import type {
 	DateRangeOpts,
 	ModelCost,
 	ProjectCost,
+	SessionEvent,
 	SessionStats,
 	SpanKind,
 	SpanRow,
@@ -182,6 +183,14 @@ export class OtlpTelemetryProvider implements TelemetryProvider {
 
 	setTraceTitle(traceId: string, title: string, source: TitleSource): Promise<void> {
 		return this.sqlite.setTraceTitle(traceId, title, source);
+	}
+
+	sessionEvents(traceId: string): Promise<{ events: SessionEvent[]; notificationCount: number }> {
+		return this.sqlite.sessionEvents(traceId);
+	}
+
+	getSpan(traceId: string, spanId: string): Promise<SpanRow | null> {
+		return this.sqlite.getSpan(traceId, spanId);
 	}
 
 	sessionStats(traceIds: string[]): Promise<SessionStats[]> {

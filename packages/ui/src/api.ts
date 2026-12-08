@@ -4,6 +4,7 @@ import type {
 	DailyBreakdownRow,
 	KeyScope,
 	RateLimit,
+	SessionDetail,
 	SessionRow,
 	SourceSummary,
 	SpanRow,
@@ -729,6 +730,16 @@ export const api = {
 		params.set("limit", String(opts.limit));
 		params.set("offset", String(opts.offset));
 		return request<SessionRow[]>(`/telemetry/sessions?${params}`);
+	},
+
+	getSessionDetail(traceId: string) {
+		return request<SessionDetail>(`/telemetry/sessions/${encodeURIComponent(traceId)}/events`);
+	},
+
+	getSessionSpan(traceId: string, spanId: string) {
+		return request<SpanRow>(
+			`/telemetry/sessions/${encodeURIComponent(traceId)}/spans/${encodeURIComponent(spanId)}`,
+		);
 	},
 
 	getTraceDetail(traceId: string) {

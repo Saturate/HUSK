@@ -1,3 +1,4 @@
+import { SESSION_EVENT_COLUMNS, type SessionEventRow, toSessionEvent } from "./session-events.js";
 import {
 	SESSION_STATS_COLUMNS,
 	type SessionStatsRow,
@@ -15,6 +16,7 @@ import type {
 	DateRangeOpts,
 	ModelCost,
 	ProjectCost,
+	SessionEvent,
 	SessionStats,
 	SpanKind,
 	SpanRow,
@@ -392,6 +394,27 @@ export class PostgresTelemetryProvider implements TelemetryProvider {
 		const byId = new Map(rows.map((r) => [r.trace_id, r]));
 		const times = new Map(traces.map((t) => [t.trace_id, t]));
 		return traceIds.map((id) => toSessionStats(id, byId.get(id), times.get(id)));
+	}
+
+	async sessionEvents(
+		traceId: string,
+	): Promise<{ events: SessionEvent[]; notificationCount: number }> {
+		const rows: SessionEventRow[] = await this.sql`
+			SELECT ${this.sql.unsafe(SESSION_EVENT_COLUMNS)} FROM spans
+			WHERE trace_id = ${traceId} AND kind != 'notification' ORDER BY started_at ASC, id ASC
+		`;
+		const notes: { n: number | string }[] = await this.sql`
+			SELECT COUNT(*) AS n FROM spans WHERE trace_id = ${traceId} AND kind = 'notification'
+		`;
+		return { events: rows.map(toSessionEvent), notificationCount: Number(notes[0]?.n ?? 0) };
+	}
+
+	async getSpan(traceId: string, spanId: string): Promise<SpanRow | null> {
+		const rows: Record<string, unknown>[] = await this.sql`
+			SELECT * FROM spans WHERE trace_id = ${traceId} AND span_id = ${spanId}
+		`;
+		const row = rows[0];
+		return row ? this.normalizeSpan(row) : null;
 	}
 
 	async getSpanTraceIds(spanId: string): Promise<string[]> {

@@ -1,0 +1,242 @@
+import type { SessionEvent } from "@husk/contracts";
+
+/** Quiet stretches longer than this are folded into one "idle" line. */
+export const IDLE_GAP_MS = 5 * 60_000;
+
+export interface Stats {
+	turns: number;
+	tools: number;
+	errors: number;
+	costUsd: number;
+	contextPeak: number;
+	startedAt: number;
+	durationMs: number;
+}
+
+export type ChatItem =
+	| { type: "reply"; key: string; event: SessionEvent }
+	| { type: "tools"; key: string; events: SessionEvent[] }
+	| { type: "subagent"; key: string; event: SessionEvent; children: ChatItem[]; stats: Stats }
+	| { type: "compaction"; key: string; event: SessionEvent }
+	| { type: "event"; key: string; event: SessionEvent }
+	| { type: "gap"; key: string; ms: number };
+
+export interface Exchange {
+	key: string;
+	prompt: SessionEvent | null;
+	gapBeforeMs: number;
+	items: ChatItem[];
+	stats: Stats;
+}
+
+export function eventStart(e: SessionEvent): number {
+	return Date.parse(e.started_at);
+}
+
+export function eventEnd(e: SessionEvent): number {
+	if (e.ended_at) return Date.parse(e.ended_at);
+	return eventStart(e) + (e.duration_ms ?? 0);
+}
+
+function contextOf(e: SessionEvent): number {
+	return (e.input_tokens ?? 0) + (e.cache_read_tokens ?? 0) + (e.cache_create_tokens ?? 0);
+}
+
+export function statsOf(events: SessionEvent[]): Stats {
+	let start = Number.POSITIVE_INFINITY;
+	let end = Number.NEGATIVE_INFINITY;
+	const stats: Stats = {
+		turns: 0,
+		tools: 0,
+		errors: 0,
+		costUsd: 0,
+		contextPeak: 0,
+		startedAt: 0,
+		durationMs: 0,
+	};
+	for (const e of events) {
+		if (e.kind === "turn") {
+			stats.turns++;
+			stats.contextPeak = Math.max(stats.contextPeak, contextOf(e));
+		}
+		if (e.kind === "tool") stats.tools++;
+		if (e.status === "error") stats.errors++;
+		stats.costUsd += e.cost_usd ?? 0;
+		start = Math.min(start, eventStart(e));
+		end = Math.max(end, eventEnd(e));
+	}
+	if (events.length > 0) {
+		stats.startedAt = start;
+		stats.durationMs = end - start;
+	}
+	return stats;
+}
+
+/** For every span, the subagent span whose work it is, or null for the main thread. */
+export function subagentOwners(events: SessionEvent[]): Map<string, string | null> {
+	const byId = new Map(events.map((e) => [e.span_id, e]));
+	const owner = new Map<string, string | null>();
+	for (const e of events) {
+		const seen = new Set<string>([e.span_id]);
+		let parentId = e.parent_span_id;
+		let result: string | null = null;
+		while (parentId && !seen.has(parentId)) {
+			seen.add(parentId);
+			const parent = byId.get(parentId);
+			if (!parent) break;
+			if (parent.kind === "subagent") {
+				result = parent.span_id;
+				break;
+			}
+			parentId = parent.parent_span_id;
+		}
+		owner.set(e.span_id, result);
+	}
+	return owner;
+}
+
+/** Splits events into the main thread and each subagent's own work. */
+function threads(events: SessionEvent[]) {
+	const owner = subagentOwners(events);
+	const main: SessionEvent[] = [];
+	const bySubagent = new Map<string, SessionEvent[]>();
+	for (const e of events) {
+		const o = owner.get(e.span_id) ?? null;
+		if (o === null) main.push(e);
+		else bySubagent.set(o, [...(bySubagent.get(o) ?? []), e]);
+	}
+
+	function withDescendants(list: SessionEvent[]): SessionEvent[] {
+		return list.flatMap((e) =>
+			e.kind === "subagent" ? [e, ...withDescendants(bySubagent.get(e.span_id) ?? [])] : [e],
+		);
+	}
+
+	return { main, bySubagent, withDescendants };
+}
+
+function buildItems(
+	list: SessionEvent[],
+	bySubagent: Map<string, SessionEvent[]>,
+	withDescendants: (l: SessionEvent[]) => SessionEvent[],
+	lastEndAtStart: number,
+): ChatItem[] {
+	const items: ChatItem[] = [];
+	let lastEnd = lastEndAtStart;
+	let pendingGap = 0;
+
+	for (const e of list) {
+		const start = eventStart(e);
+		if (Number.isFinite(lastEnd) && start - lastEnd > pendingGap) pendingGap = start - lastEnd;
+		lastEnd = Math.max(Number.isFinite(lastEnd) ? lastEnd : start, eventEnd(e));
+		if (e.kind === "turn") continue;
+
+		if (pendingGap > IDLE_GAP_MS)
+			items.push({ type: "gap", key: `gap-${e.span_id}`, ms: pendingGap });
+		pendingGap = 0;
+
+		const last = items[items.length - 1];
+		if (e.kind === "tool") {
+			if (last?.type === "tools") last.events.push(e);
+			else items.push({ type: "tools", key: e.span_id, events: [e] });
+		} else if (e.kind === "reply") {
+			items.push({ type: "reply", key: e.span_id, event: e });
+		} else if (e.kind === "compaction") {
+			items.push({ type: "compaction", key: e.span_id, event: e });
+		} else if (e.kind === "subagent") {
+			const own = bySubagent.get(e.span_id) ?? [];
+			items.push({
+				type: "subagent",
+				key: e.span_id,
+				event: e,
+				children: buildItems(own, bySubagent, withDescendants, eventStart(e)),
+				stats: statsOf(withDescendants(own)),
+			});
+		} else {
+			items.push({ type: "event", key: e.span_id, event: e });
+		}
+	}
+	return items;
+}
+
+/** Events (oldest first) as exchanges: one prompt and everything the agent did until the next. */
+export function buildConversation(events: SessionEvent[]): Exchange[] {
+	const { main, bySubagent, withDescendants } = threads(events);
+	const groups: { prompt: SessionEvent | null; events: SessionEvent[]; gapBeforeMs: number }[] = [];
+	let lastEnd = Number.NaN;
+
+	for (const e of main) {
+		const start = eventStart(e);
+		if (e.kind === "prompt") {
+			groups.push({
+				prompt: e,
+				events: [],
+				gapBeforeMs: Number.isFinite(lastEnd) ? Math.max(0, start - lastEnd) : 0,
+			});
+		} else {
+			if (groups.length === 0) groups.push({ prompt: null, events: [], gapBeforeMs: 0 });
+			groups[groups.length - 1]?.events.push(e);
+		}
+		lastEnd = Number.isFinite(lastEnd) ? Math.max(lastEnd, eventEnd(e)) : eventEnd(e);
+	}
+
+	return groups.map((g) => {
+		const own = g.prompt ? [g.prompt, ...g.events] : g.events;
+		return {
+			key: g.prompt?.span_id ?? `start-${g.events[0]?.span_id ?? "empty"}`,
+			prompt: g.prompt,
+			gapBeforeMs: g.gapBeforeMs,
+			items: buildItems(
+				g.events,
+				bySubagent,
+				withDescendants,
+				g.prompt ? eventEnd(g.prompt) : Number.NaN,
+			),
+			stats: statsOf(withDescendants(own)),
+		};
+	});
+}
+
+export interface Match {
+	spanId: string;
+	/** Keys of the folded groups (tool runs, subagents) to open to show the match, outermost first. */
+	containers: string[];
+}
+
+function matchesText(e: SessionEvent, needle: string): boolean {
+	return [e.text, e.input_preview, e.tool_name].some(
+		(t) => t?.toLowerCase().includes(needle) ?? false,
+	);
+}
+
+function itemMatches(items: ChatItem[], needle: string, containers: string[]): Match[] {
+	return items.flatMap((item): Match[] => {
+		switch (item.type) {
+			case "tools":
+				return item.events
+					.filter((e) => matchesText(e, needle))
+					.map((e) => ({ spanId: e.span_id, containers: [...containers, item.key] }));
+			case "subagent": {
+				const self = matchesText(item.event, needle)
+					? [{ spanId: item.event.span_id, containers }]
+					: [];
+				return [...self, ...itemMatches(item.children, needle, [...containers, item.key])];
+			}
+			case "gap":
+				return [];
+			default:
+				return matchesText(item.event, needle) ? [{ spanId: item.event.span_id, containers }] : [];
+		}
+	});
+}
+
+export function findMatches(exchanges: Exchange[], query: string): Match[] {
+	const needle = query.trim().toLowerCase();
+	if (!needle) return [];
+	return exchanges.flatMap((ex) => [
+		...(ex.prompt && matchesText(ex.prompt, needle)
+			? [{ spanId: ex.prompt.span_id, containers: [] }]
+			: []),
+		...itemMatches(ex.items, needle, []),
+	]);
+}
