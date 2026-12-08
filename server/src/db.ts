@@ -351,6 +351,29 @@ export function initDb(path?: string): Database {
 		)
 	`);
 
+	// Whole files from collectors, stored once per user by hash (raw-blobs.ts).
+	db.run(`
+		CREATE TABLE IF NOT EXISTS raw_blobs (
+			user_id TEXT NOT NULL,
+			sha256 TEXT NOT NULL,
+			size INTEGER NOT NULL,
+			stored_path TEXT NOT NULL,
+			created_at TEXT NOT NULL DEFAULT (datetime('now')),
+			PRIMARY KEY (user_id, sha256)
+		)
+	`);
+	db.run(`
+		CREATE TABLE IF NOT EXISTS raw_blob_refs (
+			user_id TEXT NOT NULL,
+			source TEXT NOT NULL,
+			host TEXT NOT NULL,
+			path TEXT NOT NULL,
+			sha256 TEXT NOT NULL,
+			first_seen_at TEXT NOT NULL DEFAULT (datetime('now')),
+			PRIMARY KEY (user_id, source, host, path, sha256)
+		)
+	`);
+
 	// Raw OTel metric data points (lines changed, commits, active time, ...).
 	// dedupe_key makes replayed export batches a no-op.
 	db.run(`

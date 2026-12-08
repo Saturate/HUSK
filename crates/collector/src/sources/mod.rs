@@ -2,7 +2,9 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 
+pub mod blobs;
 pub mod claude_code;
+pub mod claude_history;
 pub mod codex;
 pub mod opencode;
 pub mod pi;
@@ -44,6 +46,9 @@ pub fn enabled_sources(cfg: &crate::config::Config) -> Vec<Box<dyn FileSource>> 
     let mut out: Vec<Box<dyn FileSource>> = Vec::new();
     if cfg.source_enabled("claude-code") {
         out.push(Box::new(claude_code::ClaudeCode::new(
+            cfg.claude_dir.clone(),
+        )));
+        out.push(Box::new(claude_history::ClaudeHistory::new(
             cfg.claude_dir.clone(),
         )));
     }

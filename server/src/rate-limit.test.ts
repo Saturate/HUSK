@@ -90,7 +90,7 @@ describe("rate limiting", () => {
 		const token = await getToken(app);
 
 		const ingest: number[] = [];
-		for (let i = 0; i < 300; i++) {
+		for (let i = 0; i < 1000; i++) {
 			const res = await app.request("/telemetry/ingest/events", {
 				method: "POST",
 				headers: { Authorization: "Bearer husk_invalid", "Content-Type": "application/json" },

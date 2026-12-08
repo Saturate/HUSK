@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import { bearerKeyMiddleware, jwtMiddleware } from "./auth.js";
 import { isUniqueViolation } from "./db-errors.js";
 import type { AppEnv } from "./env.js";
+import { handleBlobCheck, handleBlobUpload } from "./ingest-blobs.js";
 import { handleEventsIngest } from "./ingest-events.js";
 import { getCachedFindings, scanLogFiles, scanRecentTraces, scanTrace } from "./secret-scanner.js";
 import { getTelemetryProviderOrNull } from "./telemetry.js";
@@ -380,6 +381,8 @@ queryApi.get("/secrets/scan/:traceId", async (c) => {
 
 // Raw session-log events from husk-collector
 ingestApi.post("/events", handleEventsIngest);
+ingestApi.post("/blobs/check", handleBlobCheck);
+ingestApi.put("/blobs/:sha256", handleBlobUpload);
 
 // Mount both sub-routers
 telemetryApi.route("/ingest", ingestApi);

@@ -75,7 +75,7 @@ async fn main() -> Result<()> {
                     .await
                     .with_context(|| format!("target {}", target.name))?;
                 println!(
-                    "{}: {} files ({} with new data), {} lines {}, {} accepted, {} filtered, {} skipped (too large), {} batches",
+                    "{}: {} files ({} with new data), {} lines {}, {} accepted, {} filtered, {} skipped (too large), {} batches; {} side files, {} uploaded, {} too large",
                     target.name,
                     summary.files_seen,
                     summary.files_with_new_data,
@@ -84,7 +84,10 @@ async fn main() -> Result<()> {
                     summary.lines_accepted,
                     summary.lines_filtered,
                     summary.lines_skipped,
-                    summary.batches
+                    summary.batches,
+                    summary.blobs_seen,
+                    summary.blobs_uploaded,
+                    summary.blobs_skipped
                 );
             }
         }

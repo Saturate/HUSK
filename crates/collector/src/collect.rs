@@ -1,12 +1,14 @@
-use std::collections::BTreeMap;
-use std::time::SystemTime;
+use std::collections::{BTreeMap, HashSet};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::Result;
+use sha2::{Digest, Sha256};
 
 use crate::config::{Config, DEFAULT_TARGET, Target};
-use crate::cursor::{State, StreamState, read_lines};
+use crate::cursor::{BlobState, State, StreamState, read_lines};
 use crate::project::ProjectResolver;
-use crate::ship::{Event, Shipper};
+use crate::ship::{BlobItem, Event, Shipper};
+use crate::sources::blobs::BlobFile;
 use crate::sources::opencode::OpenCode;
 use crate::sources::{FileSource, is_never_collect};
 
@@ -25,6 +27,21 @@ pub struct Summary {
     /// Lines this target's repository filters left out (not sent, cursor moved on).
     pub lines_filtered: u64,
     pub batches: u64,
+    pub blobs_seen: u64,
+    pub blobs_uploaded: u64,
+    /// Blobs over `MAX_BLOB_BYTES` (counted, never sent).
+    pub blobs_skipped: u64,
+}
+
+/// Matches the server's per-blob cap.
+pub const MAX_BLOB_BYTES: u64 = 32 * 1024 * 1024;
+const BLOB_CHECK_CHUNK: usize = 500;
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 pub struct PassOptions {
@@ -213,7 +230,109 @@ impl<'a> Collector<'a> {
                 .await?;
         }
         self.flush(&mut batch, state, opts, &mut summary).await?;
+        if self.cfg.source_enabled("claude-code") {
+            let files = crate::sources::blobs::claude_code(&self.cfg.claude_dir)?;
+            self.pass_blobs(files, state, opts, &mut summary).await?;
+        }
         Ok(summary)
+    }
+
+    /// Upload whole files whose size or mtime changed since the last pass,
+    /// skipping the ones the server already has by hash.
+    async fn pass_blobs(
+        &self,
+        files: Vec<BlobFile>,
+        state: &mut State,
+        opts: &PassOptions,
+        summary: &mut Summary,
+    ) -> Result<()> {
+        // Blobs belong to no repository, so a target that filters by remote
+        // gets none of them.
+        if !self.target.accepts_project(None) {
+            return Ok(());
+        }
+        let mut changed: Vec<(BlobFile, String, BlobState)> = Vec::new();
+        for file in files {
+            if is_never_collect(&file.path)
+                || self.cfg.is_excluded(&file.path)
+                || !self.target.accepts_path(&file.path)
+            {
+                continue;
+            }
+            let Ok(meta) = std::fs::metadata(&file.path) else {
+                continue;
+            };
+            let modified = meta.modified().ok();
+            if let (Some(since), Some(m)) = (opts.since, modified)
+                && m < since
+            {
+                continue;
+            }
+            summary.blobs_seen += 1;
+            if meta.len() > MAX_BLOB_BYTES {
+                summary.blobs_skipped += 1;
+                continue;
+            }
+            let mtime_ns = modified
+                .and_then(|m| m.duration_since(UNIX_EPOCH).ok())
+                .and_then(|d| u64::try_from(d.as_nanos()).ok())
+                .unwrap_or(0);
+            let key = format!("{}:{}", file.source, file.rel);
+            if state
+                .blobs
+                .get(&key)
+                .is_some_and(|b| b.size == meta.len() && b.mtime_ns == mtime_ns)
+            {
+                continue;
+            }
+            let Ok(bytes) = std::fs::read(&file.path) else {
+                continue;
+            };
+            let blob = BlobState {
+                size: bytes.len() as u64,
+                mtime_ns,
+                sha256: sha256_hex(&bytes),
+            };
+            changed.push((file, key, blob));
+        }
+        if opts.dry_run {
+            return Ok(());
+        }
+
+        for chunk in changed.chunks(BLOB_CHECK_CHUNK) {
+            let items: Vec<BlobItem> = chunk
+                .iter()
+                .map(|(file, _, blob)| BlobItem {
+                    source: file.source,
+                    path: file.rel.clone(),
+                    sha256: blob.sha256.clone(),
+                    size: blob.size,
+                })
+                .collect();
+            let missing: HashSet<String> = self
+                .shipper
+                .missing_blobs(&items)
+                .await?
+                .into_iter()
+                .collect();
+            for ((file, key, blob), item) in chunk.iter().zip(&items) {
+                if missing.contains(&blob.sha256) {
+                    let Ok(bytes) = std::fs::read(&file.path) else {
+                        continue;
+                    };
+                    // Rewritten since it was hashed: the next pass sees the new
+                    // mtime and picks it up.
+                    if sha256_hex(&bytes) != blob.sha256 {
+                        continue;
+                    }
+                    self.shipper.upload_blob(item, bytes).await?;
+                    summary.blobs_uploaded += 1;
+                }
+                state.blobs.insert(key.clone(), blob.clone());
+            }
+            state.save(&self.target.state_path(&self.cfg.husk_home))?;
+        }
+        Ok(())
     }
 
     /// opencode keeps sessions in SQLite; each session is a stream whose

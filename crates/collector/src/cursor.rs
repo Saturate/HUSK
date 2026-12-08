@@ -30,9 +30,20 @@ pub struct StreamState {
     pub git_remote: Option<String>,
 }
 
+/// Last uploaded version of a blob file. Size and mtime let a pass skip
+/// re-hashing files that haven't changed.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct BlobState {
+    pub size: u64,
+    pub mtime_ns: u64,
+    pub sha256: String,
+}
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct State {
     pub streams: BTreeMap<String, StreamState>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub blobs: BTreeMap<String, BlobState>,
 }
 
 impl State {

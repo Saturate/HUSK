@@ -12,6 +12,7 @@ import { isTransientDbError } from "./db-errors.js";
 import { getDb } from "./db.js";
 import { graphApi } from "./graph-api.js";
 import { getGraphProviderOrNull } from "./graph.js";
+import { MAX_BLOB_BYTES } from "./ingest-blobs.js";
 import { ingest } from "./ingest.js";
 import { mountMcp } from "./mcp.js";
 import { isGitHubOAuthEnabled, oauth } from "./oauth.js";
@@ -48,9 +49,12 @@ app.use(
 // handlers enforce the same caps.
 const defaultBodyLimit = bodyLimit({ maxSize: 1024 * 1024 });
 const eventsBodyLimit = bodyLimit({ maxSize: 16 * 1024 * 1024 });
+const blobBodyLimit = bodyLimit({ maxSize: MAX_BLOB_BYTES });
 const otlpBodyLimit = bodyLimit({ maxSize: MAX_OTLP_BODY_BYTES });
 app.use("*", (c, next) => {
 	if (c.req.path.startsWith("/telemetry/ingest/events")) return eventsBodyLimit(c, next);
+	if (c.req.path.startsWith("/telemetry/ingest/blobs/") && c.req.method === "PUT")
+		return blobBodyLimit(c, next);
 	if (c.req.path.startsWith("/v1/")) return otlpBodyLimit(c, next);
 	return defaultBodyLimit(c, next);
 });
@@ -122,7 +126,7 @@ app.route("/api/graph", graphApi);
 
 app.route("/ingest", ingest);
 app.route("/hooks", sessions);
-const telemetryIngestLimiter = rateLimiter({ window: 60, max: 600 });
+const telemetryIngestLimiter = rateLimiter({ window: 60, max: 6000 });
 const telemetryQueryLimiter = rateLimiter({ window: 60, max: 120 });
 app.use("/telemetry/*", (c, next) =>
 	c.req.path.startsWith("/telemetry/ingest/")

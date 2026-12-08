@@ -30,6 +30,7 @@ pub struct BatchResult {
 
 pub struct Shipper {
     client: reqwest::Client,
+    server_url: String,
     endpoint: String,
     health: String,
     api_key: String,
@@ -39,8 +40,27 @@ pub struct Shipper {
 }
 
 enum Attempt {
-    Done(BatchResult),
+    Done(reqwest::Response),
     Retry(anyhow::Error, Option<Duration>),
+}
+
+#[derive(Serialize)]
+pub struct BlobItem {
+    pub source: &'static str,
+    pub path: String,
+    pub sha256: String,
+    pub size: u64,
+}
+
+#[derive(Serialize)]
+struct BlobCheck<'a> {
+    host: &'a str,
+    items: &'a [BlobItem],
+}
+
+#[derive(Deserialize)]
+struct BlobCheckResult {
+    missing: Vec<String>,
 }
 
 impl Shipper {
@@ -51,6 +71,7 @@ impl Shipper {
             .build()?;
         Ok(Self {
             client,
+            server_url: server_url.to_string(),
             endpoint: format!("{server_url}/telemetry/ingest/events"),
             health: format!("{server_url}/health"),
             api_key: api_key.to_string(),
@@ -75,10 +96,68 @@ impl Shipper {
             collector_version: env!("CARGO_PKG_VERSION"),
             events,
         })?;
+        let res = self
+            .with_retry(|| {
+                self.client
+                    .post(&self.endpoint)
+                    .header("Content-Type", "application/json")
+                    .body(body.clone())
+            })
+            .await?;
+        res.json::<BatchResult>()
+            .await
+            .context("reading server response")
+    }
 
+    /// Of these files, the hashes the server doesn't have yet. The ones it
+    /// has are recorded under their paths by the server right away.
+    pub async fn missing_blobs(&self, items: &[BlobItem]) -> Result<Vec<String>> {
+        let body = serde_json::to_vec(&BlobCheck {
+            host: &self.host,
+            items,
+        })?;
+        let url = format!("{}/telemetry/ingest/blobs/check", self.server_url);
+        let res = self
+            .with_retry(|| {
+                self.client
+                    .post(&url)
+                    .header("Content-Type", "application/json")
+                    .body(body.clone())
+            })
+            .await?;
+        Ok(res
+            .json::<BlobCheckResult>()
+            .await
+            .context("reading blob check response")?
+            .missing)
+    }
+
+    pub async fn upload_blob(&self, item: &BlobItem, bytes: Vec<u8>) -> Result<()> {
+        let mut url = reqwest::Url::parse(&format!(
+            "{}/telemetry/ingest/blobs/{}",
+            self.server_url, item.sha256
+        ))?;
+        url.query_pairs_mut()
+            .append_pair("source", item.source)
+            .append_pair("host", &self.host)
+            .append_pair("path", &item.path);
+        self.with_retry(|| {
+            self.client
+                .put(url.clone())
+                .header("Content-Type", "application/octet-stream")
+                .body(bytes.clone())
+        })
+        .await?;
+        Ok(())
+    }
+
+    async fn with_retry(
+        &self,
+        build: impl Fn() -> reqwest::RequestBuilder,
+    ) -> Result<reqwest::Response> {
         let mut last_err = anyhow!("no attempts made");
         for attempt in 0..self.max_attempts {
-            match self.attempt(body.clone()).await? {
+            match self.attempt(build()).await? {
                 Attempt::Done(r) => return Ok(r),
                 Attempt::Retry(err, wait) => {
                     let backoff = self.base_backoff * 2u32.saturating_pow(attempt);
@@ -92,27 +171,15 @@ impl Shipper {
         Err(last_err.context(format!("giving up after {} attempts", self.max_attempts)))
     }
 
-    async fn attempt(&self, body: Vec<u8>) -> Result<Attempt> {
-        let res = match self
-            .client
-            .post(&self.endpoint)
-            .bearer_auth(&self.api_key)
-            .header("Content-Type", "application/json")
-            .body(body)
-            .send()
-            .await
-        {
+    async fn attempt(&self, request: reqwest::RequestBuilder) -> Result<Attempt> {
+        let res = match request.bearer_auth(&self.api_key).send().await {
             Ok(r) => r,
             Err(e) => return Ok(Attempt::Retry(e.into(), None)),
         };
 
         let status = res.status();
         if status.is_success() {
-            let result = res
-                .json::<BatchResult>()
-                .await
-                .context("reading server response")?;
-            return Ok(Attempt::Done(result));
+            return Ok(Attempt::Done(res));
         }
 
         let retry_after = res
