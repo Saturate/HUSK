@@ -1,6 +1,6 @@
 import * as p from "@clack/prompts";
 import { readConfig, resolveConfigPath } from "../lib/config-writer.js";
-import { isProcessAlive, readPid } from "../lib/server.js";
+import { isProcessAlive, readInstalledVersion, readPid } from "../lib/server.js";
 import { hasService } from "../lib/service.js";
 import { banner } from "../lib/ui.js";
 
@@ -22,6 +22,7 @@ export async function statusCommand() {
 		rows.push(`Status:     stopped`);
 	}
 
+	rows.push(`Server:     ${readInstalledVersion() ?? "not installed"}`);
 	rows.push(`Port:       ${port}`);
 	rows.push(`Config:     ${configPath}`);
 	rows.push(`OS Service: ${hasService() ? "installed" : "not installed"}`);

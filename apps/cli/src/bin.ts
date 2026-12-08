@@ -7,6 +7,7 @@ import { logsCommand } from "./commands/logs.js";
 import { serverSetupCommand } from "./commands/server-setup.js";
 import { deployCommand } from "./commands/deploy.js";
 import { syncCommand } from "./commands/sync.js";
+import { updateCommand } from "./commands/update.js";
 import { VERSION } from "./lib/ui.js";
 
 const args = process.argv.slice(2);
@@ -66,6 +67,10 @@ async function main() {
 	}
 
 	try {
+		if (hasFlag("update")) {
+			await updateCommand();
+			return;
+		}
 		switch (command) {
 			case "init":
 				await initCommand();
