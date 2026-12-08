@@ -7,6 +7,7 @@ import { NowPage } from "@husk/ui/pages/now";
 import { SourcesPage } from "@husk/ui/pages/sources";
 import { TraceDetailPage } from "@husk/ui/pages/trace-detail";
 import { TracingPage } from "@husk/ui/pages/tracing";
+import { UsagePage } from "@husk/ui/pages/usage";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { Activity, DatabaseZap, LayoutDashboard, LogOut, Radio } from "lucide-react";
 import type { ReactNode } from "react";
@@ -82,6 +83,7 @@ function Connected({
 					<Route path="/collector" element={<CollectorPage />} />
 					<Route path="/dashboard" element={<DashboardPage />} />
 					<Route path="/now" element={<NowPage />} />
+					<Route path="/usage" element={<UsagePage />} />
 					<Route path="/tracing" element={<TracingPage />} />
 					<Route path="/tracing/:traceId" element={<TraceDetailPage />} />
 					<Route path="/sources" element={<SourcesPage />} />

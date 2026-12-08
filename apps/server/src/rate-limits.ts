@@ -70,3 +70,24 @@ export function latestRateLimits(userId: string): RateLimit[] {
 		)
 		.all(userId);
 }
+
+const HISTORY_LIMIT = 5000;
+
+/** Samples of one agent and window across a user's keys, oldest first. */
+export function rateLimitHistory(
+	userId: string,
+	agent: string,
+	window: string,
+	from: string | undefined,
+): RateLimit[] {
+	return getDb()
+		.query<RateLimit, [string, string, string, string, number]>(
+			`SELECT r.agent, r.window, r.used_percent, r.resets_at, r.used_usd, r.limit_usd, r.observed_at
+			 FROM rate_limit_samples r
+			 JOIN api_keys k ON k.id = r.api_key_id
+			 WHERE k.user_id = ? AND r.agent = ? AND r.window = ? AND r.observed_at >= ?
+			 ORDER BY r.observed_at ASC
+			 LIMIT ?`,
+		)
+		.all(userId, agent, window, from ?? "", HISTORY_LIMIT);
+}

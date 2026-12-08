@@ -690,6 +690,11 @@ export const api = {
 		return request<RateLimit[]>("/telemetry/rate-limits");
 	},
 
+	getRateLimitHistory(agent: string, window: string, from: string) {
+		const params = new URLSearchParams({ agent, window, from });
+		return request<RateLimit[]>(`/telemetry/rate-limits/history?${params}`);
+	},
+
 	getTraces(opts?: {
 		project?: string;
 		model?: string;

@@ -22,6 +22,7 @@ import { ProjectsPage } from "@husk/ui/pages/projects";
 import { SecretsPage } from "@husk/ui/pages/secrets";
 import { TimelinePage } from "@husk/ui/pages/timeline";
 import { TraceDetailPage } from "@husk/ui/pages/trace-detail";
+import { UsagePage } from "@husk/ui/pages/usage";
 import { WorkspacesPage } from "@husk/ui/pages/workspaces";
 import { ThemeProvider } from "@husk/ui/theme-context";
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -70,6 +71,7 @@ export function App() {
 									>
 										<Route path="/dashboard" element={<DashboardPage />} />
 										<Route path="/now" element={<NowPage />} />
+										<Route path="/usage" element={<UsagePage />} />
 										<Route path="/tracing" element={<WebTracingPage />} />
 										<Route path="/tracing/:traceId" element={<TraceDetailPage />} />
 										<Route path="/sources" element={<WebSourcesPage />} />

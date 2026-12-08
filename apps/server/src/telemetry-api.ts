@@ -14,7 +14,7 @@ import type { AppEnv } from "./env.js";
 import { handleBlobCheck, handleBlobUpload } from "./ingest-blobs.js";
 import { handleEventsIngest } from "./ingest-events.js";
 import { deriveLiveState } from "./live-state.js";
-import { latestRateLimits } from "./rate-limits.js";
+import { latestRateLimits, rateLimitHistory } from "./rate-limits.js";
 import { getCachedFindings, scanLogFiles, scanRecentTraces, scanTrace } from "./secret-scanner.js";
 import { listSources } from "./sources-summary.js";
 import { type TelemetryProvider, getTelemetryProviderOrNull } from "./telemetry.js";
@@ -304,6 +304,13 @@ queryApi.get("/stats/overview", async (c) => {
 });
 
 queryApi.get("/rate-limits", (c) => c.json(latestRateLimits(c.get("userId"))));
+
+queryApi.get("/rate-limits/history", (c) => {
+	const agent = c.req.query("agent");
+	const window = c.req.query("window");
+	if (!agent || !window) return c.json({ error: "agent and window are required" }, 400);
+	return c.json(rateLimitHistory(c.get("userId"), agent, window, c.req.query("from")));
+});
 
 // Admins may ask for every user's sources; anyone else always gets their own.
 queryApi.get("/sources", (c) => {
