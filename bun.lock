@@ -49,9 +49,20 @@
         "typescript": "^5.9",
       },
     },
+    "packages/contracts": {
+      "name": "@husk/contracts",
+      "dependencies": {
+        "zod": "^4.3.6",
+      },
+      "devDependencies": {
+        "@biomejs/biome": "^1.9.4",
+        "typescript": "^5.7.3",
+      },
+    },
     "packages/ui": {
       "name": "@husk/ui",
       "dependencies": {
+        "@husk/contracts": "workspace:*",
         "@radix-ui/react-dialog": "^1.1.15",
         "@radix-ui/react-slot": "^1.2.4",
         "@tanstack/react-query": "^5.90.21",
@@ -92,6 +103,7 @@
       "name": "@husk/server",
       "dependencies": {
         "@huggingface/transformers": "^3.8.1",
+        "@husk/contracts": "workspace:*",
         "@logtape/hono": "^2.0.2",
         "@logtape/logtape": "^2.0.2",
         "@modelcontextprotocol/sdk": "^1.27.0",
@@ -283,6 +295,8 @@
     "@huggingface/jinja": ["@huggingface/jinja@0.5.12", "", {}, "sha512-o0aIdtHrSBmNgUC3zVHSRBReUZO87679tK9sQztp683pu6cbidcWnHivJYChYf/aDpGdlwxbTfs4pRQ1MhBGkQ=="],
 
     "@huggingface/transformers": ["@huggingface/transformers@3.8.1", "", { "dependencies": { "@huggingface/jinja": "^0.5.3", "onnxruntime-node": "1.21.0", "onnxruntime-web": "1.22.0-dev.20250409-89f8206ba4", "sharp": "^0.34.1" } }, "sha512-tsTk4zVjImqdqjS8/AOZg2yNLd1z9S5v+7oUPpXaasDRwEDhB+xnglK1k5cad26lL5/ZIaeREgWWy0bs9y9pPA=="],
+
+    "@husk/contracts": ["@husk/contracts@workspace:packages/contracts"],
 
     "@husk/plugin-claude-code": ["@husk/plugin-claude-code@workspace:plugins/claude-code"],
 

@@ -1,18 +1,5 @@
+import type { SourceSummary } from "@husk/contracts";
 import { getDb } from "./db.js";
-
-export interface SourceSummary {
-	/** Only when listing every user's sources. */
-	username?: string;
-	host: string;
-	source: string;
-	/** Streamed line by line, or uploaded as whole files. */
-	kind: "lines" | "files";
-	/** Sessions/streams for line sources, distinct paths for file sources. */
-	items: number;
-	lines: number | null;
-	bytes: number;
-	last_seen: string;
-}
 
 interface Row {
 	username: string;

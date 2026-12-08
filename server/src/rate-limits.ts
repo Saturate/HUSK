@@ -1,3 +1,4 @@
+import type { RateLimit } from "@husk/contracts";
 import { getDb } from "./db.js";
 
 /**
@@ -18,16 +19,6 @@ export interface RateLimitSample {
 	usedUsd?: number | null;
 	limitUsd?: number | null;
 	observedAt: string;
-}
-
-export interface LatestRateLimit {
-	agent: string;
-	window: string;
-	used_percent: number;
-	resets_at: string | null;
-	used_usd: number | null;
-	limit_usd: number | null;
-	observed_at: string;
 }
 
 export function windowForMinutes(minutes: number): RateLimitWindow {
@@ -62,9 +53,9 @@ export function recordRateLimit(s: RateLimitSample): void {
 }
 
 /** The newest sample per (agent, window) across all of a user's keys. */
-export function latestRateLimits(userId: string): LatestRateLimit[] {
+export function latestRateLimits(userId: string): RateLimit[] {
 	return getDb()
-		.query<LatestRateLimit, [string]>(
+		.query<RateLimit, [string]>(
 			`SELECT agent, window, used_percent, resets_at, used_usd, limit_usd, observed_at
 			 FROM (
 				SELECT r.*, ROW_NUMBER() OVER (

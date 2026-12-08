@@ -9,6 +9,7 @@ COPY package.json bun.lock ./
 COPY server/package.json server/package.json
 COPY apps/web/package.json apps/web/package.json
 COPY packages/ui/package.json packages/ui/package.json
+COPY packages/contracts/package.json packages/contracts/package.json
 COPY cli/package.json cli/package.json
 COPY plugins/claude-code/package.json plugins/claude-code/package.json
 COPY plugins/opencode/package.json plugins/opencode/package.json
@@ -17,6 +18,7 @@ RUN bun install --frozen-lockfile
 
 # Build the web UI (it needs only the shared UI package, not the server)
 COPY biome.json ./
+COPY packages/contracts/ packages/contracts/
 COPY packages/ui/ packages/ui/
 COPY apps/web/ apps/web/
 RUN cd apps/web && bun run build
@@ -33,6 +35,7 @@ COPY package.json bun.lock ./
 COPY server/package.json server/package.json
 COPY apps/web/package.json apps/web/package.json
 COPY packages/ui/package.json packages/ui/package.json
+COPY packages/contracts/package.json packages/contracts/package.json
 COPY cli/package.json cli/package.json
 COPY plugins/claude-code/package.json plugins/claude-code/package.json
 COPY plugins/opencode/package.json plugins/opencode/package.json
@@ -56,8 +59,9 @@ COPY --from=deps /app/node_modules /app/node_modules
 COPY --from=deps /app/server/node_modules ./node_modules
 COPY --from=deps /app/server/package.json ./package.json
 
-# Server source
+# Server source and the workspace packages it imports at runtime
 COPY --from=build /app/server/src ./src
+COPY --from=build /app/packages/contracts /app/packages/contracts
 COPY --from=build /app/server/bunfig.toml ./bunfig.toml
 
 # Built UI assets, where the server looks for them (../../apps/web/dist from src/)

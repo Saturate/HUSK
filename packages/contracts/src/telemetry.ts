@@ -1,0 +1,86 @@
+import { z } from "zod";
+
+export const traceRowSchema = z.object({
+	id: z.string(),
+	trace_id: z.string(),
+	api_key_id: z.string(),
+	project: z.string().nullable(),
+	git_branch: z.string().nullable(),
+	model: z.string().nullable(),
+	agent_type: z.string().nullable(),
+	status: z.string(),
+	started_at: z.string(),
+	ended_at: z.string().nullable(),
+	total_input_tokens: z.number(),
+	total_output_tokens: z.number(),
+	total_cache_read_tokens: z.number(),
+	total_cache_create_tokens: z.number(),
+	total_cost_usd: z.number(),
+	total_turns: z.number(),
+	total_tool_calls: z.number(),
+	total_tool_failures: z.number(),
+	summary: z.string().nullable(),
+	last_compressed_at: z.string().nullable(),
+});
+export type TraceRow = z.infer<typeof traceRowSchema>;
+
+export const spanRowSchema = z.object({
+	id: z.string(),
+	trace_id: z.string(),
+	span_id: z.string(),
+	parent_span_id: z.string().nullable(),
+	name: z.string(),
+	kind: z.string(),
+	status: z.string(),
+	started_at: z.string(),
+	ended_at: z.string().nullable(),
+	duration_ms: z.number().nullable(),
+	tool_name: z.string().nullable(),
+	input_summary: z.string().nullable(),
+	exit_code: z.number().nullable(),
+	output_size: z.number().nullable(),
+	model: z.string().nullable(),
+	input_tokens: z.number().nullable(),
+	output_tokens: z.number().nullable(),
+	cache_read_tokens: z.number().nullable(),
+	cache_create_tokens: z.number().nullable(),
+	cost_usd: z.number().nullable(),
+	attributes: z.string().nullable(),
+	linked_trace_id: z.string().nullable(),
+});
+export type SpanRow = z.infer<typeof spanRowSchema>;
+
+export const traceDetailSchema = z.object({ trace: traceRowSchema, spans: z.array(spanRowSchema) });
+export type TraceDetail = z.infer<typeof traceDetailSchema>;
+
+/** GET /telemetry/agents */
+export const agentCountSchema = z.object({ agent_type: z.string(), session_count: z.number() });
+export type AgentCount = z.infer<typeof agentCountSchema>;
+
+/** GET /telemetry/rate-limits: the newest sample per agent and window. */
+export const rateLimitSchema = z.object({
+	agent: z.string(),
+	window: z.string(),
+	used_percent: z.number(),
+	resets_at: z.string().nullable(),
+	used_usd: z.number().nullable(),
+	limit_usd: z.number().nullable(),
+	observed_at: z.string(),
+});
+export type RateLimit = z.infer<typeof rateLimitSchema>;
+
+/** GET /telemetry/sources */
+export const sourceSummarySchema = z.object({
+	/** Only when listing every user's sources. */
+	username: z.string().optional(),
+	host: z.string(),
+	source: z.string(),
+	/** Streamed line by line, or uploaded as whole files. */
+	kind: z.enum(["lines", "files"]),
+	/** Sessions/streams for line sources, distinct paths for file sources. */
+	items: z.number(),
+	lines: z.number().nullable(),
+	bytes: z.number(),
+	last_seen: z.string(),
+});
+export type SourceSummary = z.infer<typeof sourceSummarySchema>;

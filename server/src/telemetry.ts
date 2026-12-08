@@ -1,3 +1,4 @@
+import type { AgentCount, SpanRow, TraceRow } from "@husk/contracts";
 import { getLogger } from "@logtape/logtape";
 import type { UpsertSpanParams } from "./span-merge.js";
 
@@ -20,54 +21,6 @@ export const SPAN_KINDS = [
 	"prompt",
 ] as const;
 export type SpanKind = (typeof SPAN_KINDS)[number];
-
-export interface TraceRow {
-	id: string;
-	trace_id: string;
-	api_key_id: string;
-	project: string | null;
-	git_branch: string | null;
-	model: string | null;
-	agent_type: string | null;
-	status: string;
-	started_at: string;
-	ended_at: string | null;
-	total_input_tokens: number;
-	total_output_tokens: number;
-	total_cache_read_tokens: number;
-	total_cache_create_tokens: number;
-	total_cost_usd: number;
-	total_turns: number;
-	total_tool_calls: number;
-	total_tool_failures: number;
-	summary: string | null;
-	last_compressed_at: string | null;
-}
-
-export interface SpanRow {
-	id: string;
-	trace_id: string;
-	span_id: string;
-	parent_span_id: string | null;
-	name: string;
-	kind: string;
-	status: string;
-	started_at: string;
-	ended_at: string | null;
-	duration_ms: number | null;
-	tool_name: string | null;
-	input_summary: string | null;
-	exit_code: number | null;
-	output_size: number | null;
-	model: string | null;
-	input_tokens: number | null;
-	output_tokens: number | null;
-	cache_read_tokens: number | null;
-	cache_create_tokens: number | null;
-	cost_usd: number | null;
-	attributes: string | null;
-	linked_trace_id: string | null;
-}
 
 export interface StartTraceParams {
 	traceId: string;
@@ -136,6 +89,8 @@ export interface DateRangeOpts {
 	project?: string;
 }
 
+export type { AgentCount, SpanRow, TraceRow } from "@husk/contracts";
+
 /** A session with no span starting or ending for this long counts as ended. */
 export const TRACE_IDLE_MS = 30 * 60 * 1000;
 
@@ -149,11 +104,6 @@ export interface TraceQueryOpts extends DateRangeOpts {
 	agent?: string;
 	limit?: number;
 	offset?: number;
-}
-
-export interface AgentCount {
-	agent_type: string;
-	session_count: number;
 }
 
 export interface ProjectCost {

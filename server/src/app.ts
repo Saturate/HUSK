@@ -1,4 +1,5 @@
 import { join, relative, resolve } from "node:path";
+import { MAX_BLOB_BYTES } from "@husk/contracts";
 import { honoLogger } from "@logtape/hono";
 import { getLogger } from "@logtape/logtape";
 import { Hono } from "hono";
@@ -12,7 +13,6 @@ import { isTransientDbError } from "./db-errors.js";
 import { getDb } from "./db.js";
 import { graphApi } from "./graph-api.js";
 import { getGraphProviderOrNull } from "./graph.js";
-import { MAX_BLOB_BYTES } from "./ingest-blobs.js";
 import { ingest } from "./ingest.js";
 import { mountMcp } from "./mcp.js";
 import { isGitHubOAuthEnabled, oauth } from "./oauth.js";

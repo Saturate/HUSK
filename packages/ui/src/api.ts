@@ -1,3 +1,14 @@
+import type {
+	AgentCount,
+	RateLimit,
+	SourceSummary,
+	SpanRow,
+	TraceDetail,
+	TraceRow,
+} from "@husk/contracts";
+
+export type { AgentCount, RateLimit, SourceSummary, SpanRow, TraceDetail, TraceRow };
+
 export class ApiError extends Error {
 	constructor(
 		public status: number,
@@ -315,79 +326,6 @@ export interface DailyCost {
 	total_cost_usd: number;
 	session_count: number;
 	total_turns: number;
-}
-
-export interface SourceSummary {
-	username?: string;
-	host: string;
-	source: string;
-	kind: "lines" | "files";
-	items: number;
-	lines: number | null;
-	bytes: number;
-	last_seen: string;
-}
-
-export interface RateLimit {
-	agent: string;
-	window: string;
-	used_percent: number;
-	resets_at: string | null;
-	used_usd: number | null;
-	limit_usd: number | null;
-	observed_at: string;
-}
-
-export interface AgentCount {
-	agent_type: string;
-	session_count: number;
-}
-
-export interface TraceRow {
-	id: string;
-	trace_id: string;
-	api_key_id: string;
-	project: string | null;
-	git_branch: string | null;
-	model: string | null;
-	agent_type: string | null;
-	status: string;
-	started_at: string;
-	ended_at: string | null;
-	total_cost_usd: number;
-	total_turns: number;
-	total_tool_calls: number;
-	total_input_tokens: number;
-	total_output_tokens: number;
-}
-
-export interface SpanRow {
-	id: string;
-	trace_id: string;
-	span_id: string;
-	parent_span_id: string | null;
-	name: string;
-	kind: string;
-	status: string;
-	started_at: string;
-	ended_at: string | null;
-	duration_ms: number | null;
-	tool_name: string | null;
-	input_summary: string | null;
-	exit_code: number | null;
-	output_size: number | null;
-	model: string | null;
-	input_tokens: number | null;
-	output_tokens: number | null;
-	cache_read_tokens: number | null;
-	cache_create_tokens: number | null;
-	cost_usd: number | null;
-	attributes: string | null;
-}
-
-export interface TraceDetail {
-	trace: TraceRow;
-	spans: SpanRow[];
 }
 
 export const api = {
