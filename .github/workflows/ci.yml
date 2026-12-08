@@ -26,10 +26,10 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Lint
-        run: bun run lint --filter=@husk/server --filter=@husk/web --filter=@husk/ui --filter=@husk/contracts
+        run: bun run lint --filter=@husk/server --filter=@husk/web --filter=@husk/ui --filter=@husk/contracts --filter=@husk/desktop
 
       - name: Type check
-        run: bun run typecheck --filter=@husk/server --filter=@husk/web --filter=@husk/ui --filter=@husk/contracts
+        run: bun run typecheck --filter=@husk/server --filter=@husk/web --filter=@husk/ui --filter=@husk/contracts --filter=@husk/desktop
 
       - name: Test
         run: bun run test --filter=@husk/server
@@ -82,7 +82,39 @@ jobs:
         run: cargo fmt --all --check
 
       - name: Clippy
-        run: cargo clippy --all-targets --workspace -- -D warnings
+        run: cargo clippy --all-targets --workspace --exclude husk-desktop -- -D warnings
 
       - name: Test
-        run: cargo test --workspace
+        run: cargo test --workspace --exclude husk-desktop
+
+  desktop:
+    runs-on: macos-14
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      # The app embeds the built frontend at compile time.
+      - name: Build frontend
+        run: bun run build --filter=@husk/desktop
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Clippy
+        run: cargo clippy --all-targets -p husk-desktop -- -D warnings
+
+      - name: Test
+        run: cargo test -p husk-desktop

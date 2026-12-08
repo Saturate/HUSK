@@ -31,8 +31,22 @@ export class SetupRequiredError extends ApiError {
 	}
 }
 
+type FetchImpl = (path: string, init: RequestInit) => Promise<Response>;
+
+let fetchImpl: FetchImpl = (path, init) => fetch(path, init);
+
+/**
+ * Replace how API requests are sent. The desktop app routes them through its
+ * Rust side, which adds the API key and talks to the configured server, so
+ * the key never reaches the web view. The web app keeps the default
+ * same-origin fetch with its session cookie.
+ */
+export function configureApi(opts: { fetch: FetchImpl }): void {
+	fetchImpl = opts.fetch;
+}
+
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
-	const res = await fetch(path, {
+	const res = await fetchImpl(path, {
 		credentials: "same-origin",
 		...options,
 		headers: {

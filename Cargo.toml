@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+members = ["crates/*", "apps/desktop/src-tauri"]
 
 [workspace.package]
 edition = "2024"
@@ -14,3 +14,8 @@ lto = true
 codegen-units = 1
 strip = true
 panic = "abort"
+
+# Build scripts and proc macros: stripping them yields dylibs macOS refuses to
+# load ("mis-aligned LINKEDIT string pool"). The shipped binaries stay stripped.
+[profile.release.build-override]
+strip = false
