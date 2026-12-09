@@ -17,7 +17,7 @@ export function SidebarItem({ icon: Icon, to, label, disabled }: SidebarItemProp
 
 	if (disabled) {
 		return (
-			<div className="flex items-center gap-3 rounded-md px-3 py-1.5 text-sm opacity-40 cursor-default">
+			<div className="flex cursor-default items-center gap-2.5 rounded-md px-2 py-1.5 text-sm opacity-40">
 				<Icon className="h-4 w-4 shrink-0" />
 				<span>{label}</span>
 				<span className="ml-auto rounded bg-sidebar-accent/50 px-1.5 py-0.5 text-[10px] leading-none">
@@ -35,7 +35,7 @@ export function SidebarItem({ icon: Icon, to, label, disabled }: SidebarItemProp
 				aria-current={isActive ? "page" : undefined}
 				className={cn(
 					"flex flex-col items-center gap-0.5 rounded-md px-1 py-1.5 transition-colors",
-					"hover:bg-sidebar-accent/50",
+					"hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground",
 					isActive && "bg-sidebar-accent text-sidebar-accent-foreground",
 				)}
 			>
@@ -50,12 +50,17 @@ export function SidebarItem({ icon: Icon, to, label, disabled }: SidebarItemProp
 			to={to}
 			aria-current={isActive ? "page" : undefined}
 			className={cn(
-				"flex items-center gap-3 rounded-md px-3 py-1.5 text-sm transition-colors",
-				"hover:bg-sidebar-accent/50",
-				isActive && "bg-sidebar-accent text-sidebar-accent-foreground font-medium",
+				"flex h-7 items-center gap-2.5 rounded-md px-2 text-sm transition-colors",
+				"hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground",
+				isActive && "bg-sidebar-accent font-medium text-sidebar-accent-foreground",
 			)}
 		>
-			<Icon className="h-4 w-4 shrink-0" />
+			<Icon
+				className={cn(
+					"h-4 w-4 shrink-0 text-sidebar-foreground/70",
+					isActive && "text-sidebar-accent-foreground",
+				)}
+			/>
 			<span>{label}</span>
 		</Link>
 	);

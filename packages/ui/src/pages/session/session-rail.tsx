@@ -60,11 +60,14 @@ function RailRow({
 			aria-current={active ? "page" : undefined}
 			className={cn(
 				"block rounded-md px-2.5 py-1.5 outline-none focus-visible:ring-2 focus-visible:ring-ring",
-				active ? "bg-accent text-accent-foreground" : "hover:bg-muted/60",
+				active ? "bg-sidebar-accent text-sidebar-accent-foreground" : "hover:bg-sidebar-accent/50",
 			)}
 		>
 			<div className="flex items-center gap-1.5">
-				<span className="min-w-0 flex-1 truncate text-[13px] font-medium" title={s.title ?? undefined}>
+				<span
+					className="min-w-0 flex-1 truncate text-[13px] font-medium"
+					title={s.title ?? undefined}
+				>
 					{s.title ?? "Untitled session"}
 				</span>
 				{live && (
@@ -133,7 +136,7 @@ export function SessionRail({ activeTraceId }: { activeTraceId: string }) {
 						onChange={(e) => setSearch(e.target.value)}
 						placeholder="Filter sessions"
 						aria-label="Filter sessions"
-						className="h-7 w-full rounded-md border bg-background pl-7 pr-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
+						className="h-7 w-full rounded-md border bg-card pl-7 pr-2 text-xs outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30"
 					/>
 				</div>
 			</div>
@@ -144,7 +147,7 @@ export function SessionRail({ activeTraceId }: { activeTraceId: string }) {
 				)}
 				{groups.map((g) => (
 					<section key={g.key} className="mb-2">
-						<h3 className="sticky top-0 z-10 bg-sidebar px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+						<h3 className="sticky top-0 z-10 bg-sidebar px-2.5 py-1.5 text-[11px] font-medium uppercase tracking-wider text-muted-foreground/80">
 							{dayLabel(g.key)}
 						</h3>
 						{g.rows.map((s) => (

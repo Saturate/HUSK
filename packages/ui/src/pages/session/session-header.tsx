@@ -9,9 +9,7 @@ import { AGENT_ORDER, STATUS, seriesColors, useColorMode } from "../../lib/viz/p
 function Stat({ label, value, tone }: { label: string; value: string; tone?: string }) {
 	return (
 		<div className="whitespace-nowrap">
-			<div className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-				{label}
-			</div>
+			<div className="text-[11px] font-medium text-muted-foreground">{label}</div>
 			<div className="font-mono text-sm font-medium tabular-nums" style={{ color: tone }}>
 				{value}
 			</div>
@@ -36,22 +34,30 @@ export function SessionHeader({
 		<header className="mb-4">
 			<Link
 				to="/tracing"
-				className="mb-2 inline-flex items-center text-xs text-muted-foreground hover:text-foreground"
+				className="mb-1.5 inline-flex items-center text-xs text-muted-foreground hover:text-foreground"
 			>
 				<ChevronLeft className="mr-0.5 h-3.5 w-3.5" />
 				Sessions
 			</Link>
-			<h2 className="truncate text-xl font-semibold" title={session.title ?? undefined}>
+			<h2
+				className="truncate text-lg font-semibold leading-7 tracking-tight"
+				title={session.title ?? undefined}
+			>
 				{session.title ?? "Untitled session"}
 			</h2>
 			<div className="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
-				<span className="inline-flex items-center gap-1">
+				<span className="inline-flex items-center gap-1.5">
 					<span aria-hidden className="h-2 w-2 rounded-full" style={{ background: color }} />
 					{session.agent_type ? agentLabel(session.agent_type) : "Unknown agent"}
 				</span>
-				{meta && <span>{meta}</span>}
-				<span>{new Date(session.started_at).toLocaleString()}</span>
-				<span style={{ color: state === "Working" ? STATUS.good : undefined }}>{state}</span>
+				{meta && <span className="truncate">{meta}</span>}
+				<span className="tabular-nums">{new Date(session.started_at).toLocaleString()}</span>
+				<span
+					className="font-medium"
+					style={{ color: state === "Working" ? STATUS.good : undefined }}
+				>
+					{state}
+				</span>
 				{notificationCount > 0 && <span>{notificationCount} startup notices hidden</span>}
 			</div>
 			<div className="mt-3 flex flex-wrap gap-x-7 gap-y-2 rounded-lg border bg-card px-4 py-2.5">

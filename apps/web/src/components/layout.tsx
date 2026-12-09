@@ -56,17 +56,20 @@ function AppLayoutInner({ children }: { children: ReactNode }) {
 					<button
 						type="button"
 						onClick={toggle}
-						className="rounded-md p-1 hover:bg-accent"
+						className="rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
 						aria-label="Toggle sidebar"
 					>
 						<Menu className="h-5 w-5" />
 					</button>
-					<span className="text-sm font-semibold">HUSK</span>
+					<span className="text-sm font-semibold tracking-tight">HUSK</span>
 				</header>
 
 				<main
 					id="main-content"
-					className={cn("min-h-0 flex-1", width === "bleed" ? "overflow-hidden" : "overflow-y-auto p-6")}
+					className={cn(
+						"min-h-0 flex-1",
+						width === "bleed" ? "overflow-hidden" : "overflow-y-auto px-6 py-5",
+					)}
 				>
 					{width === "bleed" ? (
 						children
