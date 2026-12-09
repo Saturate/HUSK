@@ -1,5 +1,4 @@
 import { configureApi } from "@husk/ui/api";
-import { Button } from "@husk/ui/components/ui/button";
 import { DesignProvider } from "@husk/ui/lib/design";
 import { pageWidth } from "@husk/ui/lib/layout";
 import { cn } from "@husk/ui/lib/utils";
@@ -35,45 +34,61 @@ function Layout({
 	onDisconnect,
 	children,
 }: { settings: Settings; onDisconnect: () => void; children: ReactNode }) {
-	const bleed = pageWidth(useLocation().pathname) === "bleed";
+	const width = pageWidth(useLocation().pathname);
 	return (
 		<div className="flex h-screen bg-background text-foreground">
-			<nav className="flex w-52 shrink-0 flex-col border-r border-border p-3">
-				<span className="mb-4 px-2 text-lg font-bold text-primary">HUSK</span>
+			<nav
+				aria-label="Main"
+				className="flex w-[68px] shrink-0 flex-col items-stretch gap-0.5 border-r border-sidebar-border bg-sidebar p-1.5 text-sidebar-foreground"
+			>
+				<span className="mb-3 mt-1 text-center text-xs font-bold tracking-wider text-sidebar-primary">
+					HUSK
+				</span>
 				{NAV.map(({ to, label, icon: Icon }) => (
 					<NavLink
 						key={to}
 						to={to}
+						title={label}
 						className={({ isActive }) =>
 							cn(
-								"flex items-center gap-2 rounded px-2 py-1.5 text-sm",
-								isActive
-									? "bg-accent text-accent-foreground"
-									: "text-muted-foreground hover:text-foreground",
+								"flex flex-col items-center gap-0.5 rounded-md px-1 py-1.5 transition-colors hover:bg-sidebar-accent/50",
+								isActive && "bg-sidebar-accent text-sidebar-accent-foreground",
 							)
 						}
 					>
-						<Icon className="h-4 w-4" />
-						{label}
+						{({ isActive }) => (
+							<>
+								<Icon className={cn("h-4 w-4 shrink-0", isActive && "text-sidebar-primary")} />
+								<span className="w-full truncate text-center text-[10px] leading-tight">
+									{label}
+								</span>
+							</>
+						)}
 					</NavLink>
 				))}
-				<div className="mt-auto space-y-2 px-2">
-					<p className="truncate text-xs text-muted-foreground" title={settings.url ?? ""}>
-						{settings.url}
-					</p>
-					<Button variant="outline" size="sm" className="w-full" onClick={onDisconnect}>
-						<LogOut className="mr-1 h-4 w-4" />
-						Disconnect
-					</Button>
-				</div>
+				<button
+					type="button"
+					onClick={onDisconnect}
+					title={`Disconnect from ${settings.url ?? "server"}`}
+					className="mt-auto flex flex-col items-center gap-0.5 rounded-md px-1 py-1.5 text-muted-foreground transition-colors hover:bg-sidebar-accent/50 hover:text-foreground"
+				>
+					<LogOut className="h-4 w-4" />
+					<span className="text-[10px] leading-tight">Disconnect</span>
+				</button>
 			</nav>
 			<main
 				className={cn(
 					"min-w-0 flex-1",
-					bleed ? "overflow-hidden" : "overflow-y-auto p-6",
+					width === "bleed" ? "overflow-hidden" : "overflow-y-auto p-6",
 				)}
 			>
-				{children}
+				{width === "bleed" ? (
+					children
+				) : (
+					<div className={cn("mx-auto", width === "wide" ? "max-w-[1600px]" : "max-w-6xl")}>
+						{children}
+					</div>
+				)}
 			</main>
 		</div>
 	);
