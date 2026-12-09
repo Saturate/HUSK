@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../../api";
+import { SectionHeader } from "../../components/page-header";
 import { formatCost, formatTokens } from "../../lib/format";
 import { shares } from "../../lib/stats";
 import { slotColor, useColorMode } from "../../lib/viz/palette";
@@ -13,7 +14,7 @@ export function ModelsSection({ from }: { from: string }) {
 	});
 	return (
 		<div className="min-w-0">
-			<h3 className="mb-3 text-lg font-medium">Model share of cost</h3>
+			<SectionHeader title="Model share of cost" />
 			{isLoading ? (
 				<p className="text-sm text-muted-foreground">Loading...</p>
 			) : (

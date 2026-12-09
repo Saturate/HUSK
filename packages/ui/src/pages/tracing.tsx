@@ -4,8 +4,11 @@ import { Bot, ChevronLeft, ChevronRight, Minimize2, Search, TriangleAlert } from
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { api } from "../api";
+import { EmptyState } from "../components/empty-state";
+import { PageHeader } from "../components/page-header";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
+import { Segmented } from "../components/ui/segmented";
 import {
 	Select,
 	SelectContent,
@@ -26,7 +29,7 @@ import {
 	rangeStart,
 	sessionDurationMs,
 } from "../lib/sessions";
-import { cn, relativeTime } from "../lib/utils";
+import { relativeTime } from "../lib/utils";
 import { AGENT_ORDER, STATUS, seriesColors, useColorMode } from "../lib/viz/palette";
 
 const PAGE_SIZE = 50;
@@ -156,30 +159,32 @@ export function TracingPage({ canSeeAll = false }: { canSeeAll?: boolean }) {
 
 	return (
 		<>
-			<div className="mb-5 flex flex-wrap items-baseline justify-between gap-3">
-				<h2 className="text-2xl font-semibold">
-					Sessions{" "}
-					{sessionsQuery.isSuccess && (
-						<span className="text-sm font-normal text-muted-foreground">
+			<PageHeader
+				title="Sessions"
+				meta={
+					sessionsQuery.isSuccess && (
+						<>
 							{sessions.length}
 							{hasMore ? "+" : ""} shown · {formatCost(pageCost)}
-						</span>
-					)}
-				</h2>
-				{canSeeAll && (
-					<Button
-						variant="outline"
-						size="sm"
-						onClick={() => setParam("all", allUsers ? ALL : "1", ALL)}
-					>
-						{allUsers ? "Show only mine" : "Show all users"}
-					</Button>
-				)}
-			</div>
+						</>
+					)
+				}
+				actions={
+					canSeeAll && (
+						<Button
+							variant="outline"
+							size="sm"
+							onClick={() => setParam("all", allUsers ? ALL : "1", ALL)}
+						>
+							{allUsers ? "Show only mine" : "Show all users"}
+						</Button>
+					)
+				}
+			/>
 
 			<div className="mb-4 flex flex-wrap items-center gap-2">
-				<div className="relative w-full sm:w-72">
-					<Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+				<div className="relative w-full sm:w-64">
+					<Search className="pointer-events-none absolute left-2.5 top-2 h-4 w-4 text-muted-foreground" />
 					<Input
 						type="search"
 						value={search}
@@ -189,25 +194,12 @@ export function TracingPage({ canSeeAll = false }: { canSeeAll?: boolean }) {
 						className="pl-8"
 					/>
 				</div>
-				<fieldset className="flex rounded-md border p-0.5 text-sm">
-					<legend className="sr-only">Time range</legend>
-					{SESSION_RANGES.map((r) => (
-						<button
-							key={r}
-							type="button"
-							aria-pressed={range === r}
-							onClick={() => setParam("range", r, "7d")}
-							className={cn(
-								"rounded px-2.5 py-1",
-								range === r
-									? "bg-accent text-accent-foreground"
-									: "text-muted-foreground hover:text-foreground",
-							)}
-						>
-							{RANGE_LABELS[r]}
-						</button>
-					))}
-				</fieldset>
+				<Segmented
+					label="Time range"
+					value={range}
+					onChange={(r) => setParam("range", r, "7d")}
+					options={SESSION_RANGES.map((r) => ({ value: r, label: RANGE_LABELS[r] }))}
+				/>
 				<FilterSelect
 					label="Agent"
 					value={agentFilter}
@@ -249,37 +241,43 @@ export function TracingPage({ canSeeAll = false }: { canSeeAll?: boolean }) {
 			) : sessionsQuery.isError ? (
 				<p className="text-sm text-destructive">Could not load sessions.</p>
 			) : sessions.length === 0 ? (
-				<p className="text-sm text-muted-foreground">
-					No sessions {q ? `match "${q}"` : "in this range"}.
-				</p>
+				<EmptyState
+					icon={Search}
+					title={q ? `No sessions match "${q}"` : "No sessions in this range"}
+					hint={
+						q
+							? "Search covers session titles and project names."
+							: "Widen the time range, or clear the agent, project and status filters."
+					}
+				/>
 			) : (
-				<div className="overflow-x-auto rounded-lg border">
+				<div className="overflow-x-auto rounded-lg border bg-card">
 					<table className="w-full text-sm">
 						<thead className="sticky top-0 z-10 bg-card text-xs text-muted-foreground">
 							<tr className="border-b">
-								<th className="px-3 py-2 text-left font-medium">Session</th>
-								<th className="px-3 py-2 text-right font-medium">Cost</th>
-								<th className="px-3 py-2 text-right font-medium">Turns</th>
-								<th className="hidden lg:table-cell px-3 py-2 text-right font-medium">Tools</th>
-								<th className="px-3 py-2 text-right font-medium">Tokens in / out</th>
-								<th className="hidden md:table-cell px-3 py-2 text-right font-medium">
+								<th className="h-8 px-3 text-left font-medium">Session</th>
+								<th className="h-8 px-3 text-right font-medium">Cost</th>
+								<th className="h-8 px-3 text-right font-medium">Turns</th>
+								<th className="hidden h-8 px-3 text-right font-medium lg:table-cell">Tools</th>
+								<th className="h-8 px-3 text-right font-medium">Tokens in / out</th>
+								<th className="hidden h-8 px-3 text-right font-medium md:table-cell">
 									Cache read / write
 								</th>
-								<th className="hidden xl:table-cell px-3 py-2 text-right font-medium">
+								<th className="hidden h-8 px-3 text-right font-medium xl:table-cell">
 									Peak context
 								</th>
-								<th className="px-3 py-2 text-right font-medium">Duration</th>
+								<th className="h-8 px-3 text-right font-medium">Duration</th>
 							</tr>
 						</thead>
 						<tbody>
 							{groups.map((group) => (
 								<Fragment key={group.key}>
 									{grouping !== "none" && (
-										<tr className="border-b bg-muted/40">
+										<tr className="border-b bg-muted/60">
 											<th
 												colSpan={8}
 												scope="colgroup"
-												className="px-3 py-1.5 text-left text-xs font-medium"
+												className="px-3 py-1.5 text-left text-xs font-semibold"
 											>
 												{grouping === "agent" && (
 													<span
@@ -310,8 +308,8 @@ export function TracingPage({ canSeeAll = false }: { canSeeAll?: boolean }) {
 			)}
 
 			{(page > 0 || hasMore) && (
-				<div className="mt-4 flex items-center justify-between">
-					<span className="text-sm text-muted-foreground">Page {page + 1}</span>
+				<div className="mt-3 flex items-center justify-between">
+					<span className="text-xs tabular-nums text-muted-foreground">Page {page + 1}</span>
 					<div className="flex gap-2">
 						<Button
 							variant="outline"
@@ -354,7 +352,7 @@ function FilterSelect({
 	const known = value === ALL || options.some((o) => o.value === value);
 	return (
 		<Select value={value} onValueChange={onChange}>
-			<SelectTrigger aria-label={label} className={wide ? "w-52" : "w-36"}>
+			<SelectTrigger aria-label={label} className={wide ? "w-48" : "w-32"}>
 				<SelectValue />
 			</SelectTrigger>
 			<SelectContent>
@@ -381,8 +379,8 @@ function SessionRowView({
 	const model = shortModel(s.model);
 	const meta = [s.project ?? "no project", s.git_branch, model].filter(Boolean).join(" · ");
 	return (
-		<tr className="relative border-b last:border-b-0 hover:bg-muted/40">
-			<td className="min-w-72 max-w-0 px-3 py-2.5 lg:w-[46%]">
+		<tr className="relative border-b last:border-b-0 hover:bg-muted/50">
+			<td className="min-w-72 max-w-0 px-3 py-2 lg:w-[46%]">
 				<div className="flex items-center gap-2">
 					<Link
 						to={`/tracing/${s.trace_id}`}
@@ -449,23 +447,23 @@ function SessionRowView({
 					<span className="shrink-0">{relativeTime(s.started_at)}</span>
 				</div>
 			</td>
-			<td className="px-3 py-2.5 text-right font-medium tabular-nums">
+			<td className="px-3 py-2 text-right font-medium tabular-nums">
 				{formatCost(s.total_cost_usd)}
 			</td>
-			<td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">{s.total_turns}</td>
-			<td className="hidden lg:table-cell px-3 py-2.5 text-right tabular-nums text-muted-foreground">
+			<td className="px-3 py-2 text-right tabular-nums text-muted-foreground">{s.total_turns}</td>
+			<td className="hidden px-3 py-2 text-right tabular-nums text-muted-foreground lg:table-cell">
 				{s.total_tool_calls}
 			</td>
-			<td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums text-muted-foreground">
+			<td className="whitespace-nowrap px-3 py-2 text-right tabular-nums text-muted-foreground">
 				{formatTokens(s.total_input_tokens)} / {formatTokens(s.total_output_tokens)}
 			</td>
-			<td className="hidden md:table-cell whitespace-nowrap px-3 py-2.5 text-right tabular-nums text-muted-foreground">
+			<td className="hidden whitespace-nowrap px-3 py-2 text-right tabular-nums text-muted-foreground md:table-cell">
 				{formatTokens(s.total_cache_read_tokens)} / {formatTokens(s.total_cache_create_tokens)}
 			</td>
-			<td className="hidden xl:table-cell px-3 py-2.5 text-right tabular-nums text-muted-foreground">
+			<td className="hidden px-3 py-2 text-right tabular-nums text-muted-foreground xl:table-cell">
 				{s.context_peak_tokens > 0 ? formatTokens(s.context_peak_tokens) : "-"}
 			</td>
-			<td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums text-muted-foreground">
+			<td className="whitespace-nowrap px-3 py-2 text-right tabular-nums text-muted-foreground">
 				{formatElapsed(sessionDurationMs(s))}
 			</td>
 		</tr>

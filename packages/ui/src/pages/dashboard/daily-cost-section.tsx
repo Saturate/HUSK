@@ -5,6 +5,8 @@ import { api } from "../../api";
 import { CanvasStackedBars } from "../../components/charts/canvas-stacked-bars";
 import { ChartFrame } from "../../components/charts/shared";
 import { SvgStackedBars } from "../../components/charts/svg-stacked-bars";
+import { SectionHeader } from "../../components/page-header";
+import { Segmented } from "../../components/ui/segmented";
 import { agentLabel } from "../../lib/agents";
 import { useDesign } from "../../lib/design";
 import { formatCost, formatMoneyCompact } from "../../lib/format";
@@ -25,6 +27,12 @@ function keyLabel(by: BreakdownDimension, key: string): string {
 	if (by === "model") return key.replace(/^claude-/, "");
 	return key;
 }
+
+const SPLITS: { value: BreakdownDimension; label: string }[] = [
+	{ value: "agent", label: "Agent" },
+	{ value: "model", label: "Model" },
+	{ value: "project", label: "Project" },
+];
 
 export function DailyCostSection({ days }: { days: number }) {
 	const { design } = useDesign();
@@ -69,28 +77,11 @@ export function DailyCostSection({ days }: { days: number }) {
 
 	return (
 		<div className="mb-8">
-			<div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-				<h3 className="text-lg font-medium">
-					Daily cost{" "}
-					<span className="text-sm font-normal text-muted-foreground">
-						last {days} days · {formatCost(chart.total)}
-					</span>
-				</h3>
-				<fieldset className="flex gap-1 text-xs">
-					<legend className="sr-only">Split cost by</legend>
-					{(["agent", "model", "project"] as const).map((d) => (
-						<button
-							key={d}
-							type="button"
-							aria-pressed={by === d}
-							onClick={() => setBy(d)}
-							className={`rounded px-2 py-1 capitalize ${by === d ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:text-foreground"}`}
-						>
-							{d}
-						</button>
-					))}
-				</fieldset>
-			</div>
+			<SectionHeader
+				title="Daily cost"
+				meta={`last ${days} days · ${formatCost(chart.total)}`}
+				actions={<Segmented label="Split cost by" value={by} onChange={setBy} options={SPLITS} />}
+			/>
 			{isLoading ? (
 				<p className="text-sm text-muted-foreground">Loading...</p>
 			) : error ? (

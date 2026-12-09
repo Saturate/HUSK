@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { api } from "../../api";
+import { SectionHeader } from "../../components/page-header";
 import { formatCost } from "../../lib/format";
 import { shares } from "../../lib/stats";
 import { relativeTime } from "../../lib/utils";
@@ -18,7 +19,7 @@ export function ProjectsSection({ from }: { from: string }) {
 	const ranked = shares(data ?? [], (p) => p.total_cost_usd);
 	return (
 		<div className="min-w-0">
-			<h3 className="mb-3 text-lg font-medium">Cost by project</h3>
+			<SectionHeader title="Cost by project" />
 			{isLoading ? (
 				<p className="text-sm text-muted-foreground">Loading...</p>
 			) : (

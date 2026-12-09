@@ -1,6 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { type RateLimit, type SourceSummary, api } from "../api";
+import { EmptyState } from "../components/empty-state";
+import { PageHeader } from "../components/page-header";
 import { Button } from "../components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card";
 import {
@@ -57,8 +59,8 @@ function UsageLimits() {
 		<div className="mb-6 grid gap-4 sm:grid-cols-2">
 			{[...byAgent].map(([agent, windows]) => (
 				<Card key={agent}>
-					<CardHeader className="pb-2">
-						<CardTitle className="text-base">{agentLabel(agent)} usage limits</CardTitle>
+					<CardHeader className="pb-3">
+						<CardTitle>{agentLabel(agent)} usage limits</CardTitle>
 					</CardHeader>
 					<CardContent className="space-y-3">
 						{windows.map((w) => (
@@ -90,14 +92,16 @@ export function SourcesPage({ canSeeAll = false }: { canSeeAll?: boolean }) {
 
 	return (
 		<>
-			<div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-				<h2 className="text-2xl font-semibold">Sources</h2>
-				{canSeeAll && (
-					<Button variant="outline" size="sm" onClick={() => setAllUsers(!allUsers)}>
-						{allUsers ? "Show only mine" : "Show all users"}
-					</Button>
-				)}
-			</div>
+			<PageHeader
+				title="Sources"
+				actions={
+					canSeeAll && (
+						<Button variant="outline" size="sm" onClick={() => setAllUsers(!allUsers)}>
+							{allUsers ? "Show only mine" : "Show all users"}
+						</Button>
+					)
+				}
+			/>
 
 			<UsageLimits />
 
@@ -108,16 +112,16 @@ export function SourcesPage({ canSeeAll = false }: { canSeeAll?: boolean }) {
 					{query.error instanceof Error ? query.error.message : "Could not load sources."}
 				</p>
 			) : groups.length === 0 ? (
-				<p className="text-sm text-muted-foreground">
-					Nothing collected yet. Start husk-collector on a machine with Claude Code, Codex, OpenCode
-					or pi sessions.
-				</p>
+				<EmptyState
+					title="Nothing collected yet"
+					hint="Start husk-collector on a machine with Claude Code, Codex, OpenCode or pi sessions."
+				/>
 			) : (
 				<div className="space-y-6">
 					{groups.map(([host, rows]) => (
 						<section key={host}>
-							<h3 className="mb-2 text-sm font-medium text-muted-foreground">{host}</h3>
-							<div className="overflow-x-auto rounded-lg border">
+							<h3 className="mb-2 font-mono text-xs text-muted-foreground">{host}</h3>
+							<div className="overflow-x-auto rounded-lg border bg-card">
 								<Table>
 									<TableHeader>
 										<TableRow>
@@ -131,19 +135,17 @@ export function SourcesPage({ canSeeAll = false }: { canSeeAll?: boolean }) {
 									<TableBody>
 										{rows.map((r) => (
 											<TableRow key={`${r.source}-${r.kind}`}>
-												<TableCell className="text-sm font-medium">
-													{sourceLabel(r.source)}
-												</TableCell>
-												<TableCell className="text-right text-sm tabular-nums">
+												<TableCell className="font-medium">{sourceLabel(r.source)}</TableCell>
+												<TableCell className="text-right tabular-nums">
 													{r.items.toLocaleString()}
 												</TableCell>
-												<TableCell className="text-right text-sm tabular-nums text-muted-foreground">
+												<TableCell className="text-right tabular-nums text-muted-foreground">
 													{r.lines === null ? "-" : r.lines.toLocaleString()}
 												</TableCell>
-												<TableCell className="text-right text-sm tabular-nums text-muted-foreground">
+												<TableCell className="text-right tabular-nums text-muted-foreground">
 													{formatBytes(r.bytes)}
 												</TableCell>
-												<TableCell className="text-right text-sm text-muted-foreground">
+												<TableCell className="whitespace-nowrap text-right text-muted-foreground">
 													{relativeTime(r.last_seen)}
 												</TableCell>
 											</TableRow>

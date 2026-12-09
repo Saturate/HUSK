@@ -4,6 +4,9 @@ import { Clock, Flame, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { api } from "../api";
 import { CanvasUsageLine, SvgUsageLine, type UsagePoint } from "../components/charts/usage-line";
+import { EmptyState } from "../components/empty-state";
+import { PageHeader, SectionHeader } from "../components/page-header";
+import { Segmented } from "../components/ui/segmented";
 import { agentLabel, rateWindowLabel } from "../lib/agents";
 import { useDesign } from "../lib/design";
 import { formatCost } from "../lib/format";
@@ -14,6 +17,11 @@ import { AGENT_ORDER, STATUS, seriesColors, useColorMode } from "../lib/viz/pale
 
 const RANGES = { "24h": 1, "7d": 7, "30d": 30 } as const;
 type Range = keyof typeof RANGES;
+const RANGE_OPTIONS: { value: Range; label: string }[] = [
+	{ value: "24h", label: "24h" },
+	{ value: "7d", label: "7d" },
+	{ value: "30d", label: "30d" },
+];
 const DAY_MS = 86_400_000;
 const LOW_LEFT = 10;
 const WARN_LEFT = 25;
@@ -85,28 +93,30 @@ function WindowCard({
 	const tone = leftColor(u.leftPercent);
 	const spend = limit.window === "spend" && limit.limit_usd !== null;
 	return (
-		<div className="rounded-lg border p-4">
+		<div className="rounded-lg border bg-card p-4">
 			<div className="flex flex-wrap items-baseline justify-between gap-2">
-				<h4 className="text-sm font-medium">{rateWindowLabel(limit.window)}</h4>
+				<h4 className="text-xs font-medium text-muted-foreground">
+					{rateWindowLabel(limit.window)}
+				</h4>
 				{u.stale && (
 					<span className="text-xs text-muted-foreground" title="No sample in the last 15 minutes">
 						estimate · last sample {relativeTime(new Date(u.lastSeenAt).toISOString())}
 					</span>
 				)}
 			</div>
-			<div className="mt-2 flex items-baseline gap-2">
-				<span className="text-3xl font-semibold tabular-nums" style={{ color: tone }}>
+			<div className="mt-1 flex items-baseline gap-2">
+				<span className="font-mono text-2xl font-medium tabular-nums" style={{ color: tone }}>
 					{Math.round(u.leftPercent)}%
 				</span>
 				<span className="text-sm text-muted-foreground">left</span>
 				{spend && (
-					<span className="ml-auto text-xs text-muted-foreground">
+					<span className="ml-auto text-xs tabular-nums text-muted-foreground">
 						{formatCost(limit.used_usd ?? 0)} of {formatCost(limit.limit_usd ?? 0)}
 					</span>
 				)}
 			</div>
 			<div
-				className="mt-2 h-2 overflow-hidden rounded-full bg-muted"
+				className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted"
 				role="meter"
 				aria-label={`${rateWindowLabel(limit.window)} used`}
 				aria-valuemin={0}
@@ -184,28 +194,17 @@ export function UsagePage() {
 
 	return (
 		<>
-			<div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-				<h2 className="text-2xl font-semibold">Usage limits</h2>
-				<fieldset className="flex rounded-md border p-0.5 text-sm">
-					<legend className="sr-only">History range</legend>
-					{(Object.keys(RANGES) as Range[]).map((r) => (
-						<button
-							key={r}
-							type="button"
-							aria-pressed={range === r}
-							onClick={() => setRange(r)}
-							className={cn(
-								"rounded px-2.5 py-1",
-								range === r
-									? "bg-accent text-accent-foreground"
-									: "text-muted-foreground hover:text-foreground",
-							)}
-						>
-							{r}
-						</button>
-					))}
-				</fieldset>
-			</div>
+			<PageHeader
+				title="Usage limits"
+				actions={
+					<Segmented
+						label="History range"
+						value={range}
+						onChange={setRange}
+						options={RANGE_OPTIONS}
+					/>
+				}
+			/>
 			{latest.isLoading ? (
 				<p className="text-sm text-muted-foreground">Loading...</p>
 			) : latest.isError ? (
@@ -216,21 +215,25 @@ export function UsagePage() {
 						const own = limits.filter((l) => l.agent === agent);
 						return (
 							<section key={agent} aria-labelledby={`usage-${agent}`}>
-								<h3
+								<SectionHeader
 									id={`usage-${agent}`}
-									className="mb-3 flex items-center gap-2 text-lg font-medium"
-								>
-									<span
-										aria-hidden
-										className="h-2.5 w-2.5 rounded-full"
-										style={{ background: colors[agent] ?? "#8a8a86" }}
-									/>
-									{agentLabel(agent)}
-								</h3>
+									title={
+										<span className="inline-flex items-center gap-2">
+											<span
+												aria-hidden
+												className="h-2 w-2 rounded-full"
+												style={{ background: colors[agent] ?? "#8a8a86" }}
+											/>
+											{agentLabel(agent)}
+										</span>
+									}
+								/>
 								{own.length === 0 ? (
-									<p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
-										No usage samples yet. {SETUP_HINT[agent] ?? ""}
-									</p>
+									<EmptyState
+										className="py-8"
+										title="No usage samples yet"
+										hint={SETUP_HINT[agent]}
+									/>
 								) : (
 									<div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
 										{own.map((l) => {

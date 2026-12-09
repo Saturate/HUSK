@@ -12,6 +12,8 @@ import { ArrowUpDown } from "lucide-react";
 import { useState } from "react";
 import { useNavigate } from "react-router";
 import { type ProjectCost, api } from "../api";
+import { EmptyState } from "../components/empty-state";
+import { PageHeader } from "../components/page-header";
 import { Input } from "../components/ui/input";
 import {
 	Table,
@@ -47,14 +49,14 @@ const columns: ColumnDef<ProjectCost>[] = [
 		header: ({ column }) => (
 			<button
 				type="button"
-				className="flex items-center gap-1 ml-auto"
+				className="ml-auto flex items-center gap-1 hover:text-foreground"
 				onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}
 			>
 				Cost <ArrowUpDown className="h-3 w-3" />
 			</button>
 		),
 		cell: ({ row }) => (
-			<div className="text-right">{formatCost(row.getValue("total_cost_usd"))}</div>
+			<div className="text-right font-medium">{formatCost(row.getValue("total_cost_usd"))}</div>
 		),
 	},
 	{
@@ -62,7 +64,7 @@ const columns: ColumnDef<ProjectCost>[] = [
 		header: ({ column }) => (
 			<button
 				type="button"
-				className="flex items-center gap-1 ml-auto"
+				className="ml-auto flex items-center gap-1 hover:text-foreground"
 				onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}
 			>
 				Sessions <ArrowUpDown className="h-3 w-3" />
@@ -77,7 +79,7 @@ const columns: ColumnDef<ProjectCost>[] = [
 		header: ({ column }) => (
 			<button
 				type="button"
-				className="flex items-center gap-1 ml-auto"
+				className="ml-auto flex items-center gap-1 hover:text-foreground"
 				onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}
 			>
 				Turns <ArrowUpDown className="h-3 w-3" />
@@ -94,7 +96,7 @@ const columns: ColumnDef<ProjectCost>[] = [
 		header: ({ column }) => (
 			<button
 				type="button"
-				className="flex items-center gap-1 ml-auto"
+				className="ml-auto flex items-center gap-1 hover:text-foreground"
 				onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}
 			>
 				Last active <ArrowUpDown className="h-3 w-3" />
@@ -142,53 +144,63 @@ export function ProjectsPage() {
 
 	return (
 		<>
-			<div className="mb-6 flex items-center justify-between">
-				<h2 className="text-2xl font-semibold">Projects</h2>
-				<Input
-					placeholder="Filter projects..."
-					value={globalFilter}
-					onChange={(e) => setGlobalFilter(e.target.value)}
-					className="max-w-xs"
-				/>
-			</div>
+			<PageHeader
+				title="Projects"
+				meta={data && `${table.getRowModel().rows.length} of ${data.length}`}
+				actions={
+					<Input
+						type="search"
+						placeholder="Filter projects"
+						aria-label="Filter projects"
+						value={globalFilter}
+						onChange={(e) => setGlobalFilter(e.target.value)}
+						className="w-56"
+					/>
+				}
+			/>
 
 			{isLoading ? (
 				<p className="text-sm text-muted-foreground">Loading...</p>
 			) : (data?.length ?? 0) === 0 ? (
-				<p className="text-sm text-muted-foreground">No project data yet.</p>
+				<EmptyState
+					title="No project data yet"
+					hint="Projects appear once the collector has sent a session with a working directory."
+				/>
 			) : (
-				<Table>
-					<TableHeader>
-						{table.getHeaderGroups().map((headerGroup) => (
-							<TableRow key={headerGroup.id}>
-								{headerGroup.headers.map((header) => (
-									<TableHead key={header.id}>
-										{header.isPlaceholder
-											? null
-											: flexRender(header.column.columnDef.header, header.getContext())}
-									</TableHead>
-								))}
-							</TableRow>
-						))}
-					</TableHeader>
-					<TableBody>
-						{table.getRowModel().rows.map((row) => (
-							<TableRow
-								key={row.id}
-								className="cursor-pointer hover:bg-muted/50"
-								onClick={() =>
-									navigate(`/tracing?project=${encodeURIComponent(row.getValue("project"))}`)
-								}
-							>
-								{row.getVisibleCells().map((cell) => (
-									<TableCell key={cell.id} className="text-sm">
-										{flexRender(cell.column.columnDef.cell, cell.getContext())}
-									</TableCell>
-								))}
-							</TableRow>
-						))}
-					</TableBody>
-				</Table>
+				<div className="rounded-lg border bg-card">
+					<Table>
+						<TableHeader>
+							{table.getHeaderGroups().map((headerGroup) => (
+								<TableRow key={headerGroup.id}>
+									{headerGroup.headers.map((header) => (
+										<TableHead key={header.id}>
+											{header.isPlaceholder
+												? null
+												: flexRender(header.column.columnDef.header, header.getContext())}
+										</TableHead>
+									))}
+								</TableRow>
+							))}
+						</TableHeader>
+						<TableBody>
+							{table.getRowModel().rows.map((row) => (
+								<TableRow
+									key={row.id}
+									className="cursor-pointer"
+									onClick={() =>
+										navigate(`/tracing?project=${encodeURIComponent(row.getValue("project"))}`)
+									}
+								>
+									{row.getVisibleCells().map((cell) => (
+										<TableCell key={cell.id} className="tabular-nums">
+											{flexRender(cell.column.columnDef.cell, cell.getContext())}
+										</TableCell>
+									))}
+								</TableRow>
+							))}
+						</TableBody>
+					</Table>
+				</div>
 			)}
 		</>
 	);

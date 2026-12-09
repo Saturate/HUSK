@@ -1,8 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { useSearchParams } from "react-router";
 import { api } from "../../api";
+import { EmptyState } from "../../components/empty-state";
+import { PageHeader, SectionHeader } from "../../components/page-header";
 import { ToolUsageTable } from "../../components/tool-usage-table";
-import { cn } from "../../lib/utils";
+import { Segmented } from "../../components/ui/segmented";
 import { DailyCostSection } from "./daily-cost-section";
 import { KpiCards } from "./kpi-cards";
 import { ModelsSection } from "./models-section";
@@ -10,6 +12,12 @@ import { ProjectsSection } from "./projects-section";
 import { DASHBOARD_RANGES, type DashboardRange, isDashboardRange, isoDay } from "./range";
 import { RecentMemoriesCard } from "./recent-memories-card";
 import { TokenCharts } from "./token-charts";
+
+const RANGE_KEYS: DashboardRange[] = ["7d", "30d", "90d"];
+const RANGE_OPTIONS = RANGE_KEYS.map((r) => ({
+	value: r,
+	label: `Last ${DASHBOARD_RANGES[r]} days`,
+}));
 
 export function DashboardPage() {
 	const [params, setParams] = useSearchParams();
@@ -33,38 +41,27 @@ export function DashboardPage() {
 
 	return (
 		<>
-			<div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-				<h2 className="text-2xl font-semibold">Stats</h2>
-				<fieldset className="flex rounded-md border p-0.5 text-sm">
-					<legend className="sr-only">Range</legend>
-					{(Object.keys(DASHBOARD_RANGES) as DashboardRange[]).map((r) => (
-						<button
-							key={r}
-							type="button"
-							aria-pressed={range === r}
-							onClick={() =>
-								setParams(
-									(prev) => {
-										const next = new URLSearchParams(prev);
-										if (r === "30d") next.delete("range");
-										else next.set("range", r);
-										return next;
-									},
-									{ replace: true },
-								)
-							}
-							className={cn(
-								"rounded px-2.5 py-1",
-								range === r
-									? "bg-accent text-accent-foreground"
-									: "text-muted-foreground hover:text-foreground",
-							)}
-						>
-							Last {DASHBOARD_RANGES[r]} days
-						</button>
-					))}
-				</fieldset>
-			</div>
+			<PageHeader
+				title="Stats"
+				actions={
+					<Segmented
+						label="Range"
+						value={range}
+						onChange={(r) =>
+							setParams(
+								(prev) => {
+									const next = new URLSearchParams(prev);
+									if (r === "30d") next.delete("range");
+									else next.set("range", r);
+									return next;
+								},
+								{ replace: true },
+							)
+						}
+						options={RANGE_OPTIONS}
+					/>
+				}
+			/>
 
 			{breakdown.isError ? (
 				<p className="mb-8 text-sm text-destructive">Could not load totals.</p>
@@ -79,13 +76,15 @@ export function DashboardPage() {
 			</div>
 
 			<div className="mb-8">
-				<h3 className="mb-3 text-lg font-medium">Tool usage</h3>
+				<SectionHeader title="Tool usage" />
 				{toolsQuery.isLoading ? (
 					<p className="text-sm text-muted-foreground">Loading...</p>
 				) : (toolsQuery.data?.length ?? 0) === 0 ? (
-					<p className="text-sm text-muted-foreground">No tool data in this range.</p>
+					<EmptyState className="py-8" title="No tool calls in this range" />
 				) : (
-					<ToolUsageTable tools={toolsQuery.data ?? []} />
+					<div className="rounded-lg border bg-card">
+						<ToolUsageTable tools={toolsQuery.data ?? []} />
+					</div>
 				)}
 			</div>
 

@@ -3,6 +3,7 @@ import { useMemo } from "react";
 import { CanvasStackedBars } from "../../components/charts/canvas-stacked-bars";
 import { ChartFrame } from "../../components/charts/shared";
 import { SvgStackedBars } from "../../components/charts/svg-stacked-bars";
+import { SectionHeader } from "../../components/page-header";
 import { useDesign } from "../../lib/design";
 import { formatTokens } from "../../lib/format";
 import { slotColor, useColorMode } from "../../lib/viz/palette";
@@ -57,12 +58,7 @@ function TokenChart({
 	const Bars = design === "july" ? CanvasStackedBars : SvgStackedBars;
 	return (
 		<div className="min-w-0">
-			<h3 className="mb-3 text-lg font-medium">
-				{title}{" "}
-				<span className="text-sm font-normal text-muted-foreground">
-					{formatTokens(chart.total)}
-				</span>
-			</h3>
+			<SectionHeader title={title} meta={formatTokens(chart.total)} />
 			<ChartFrame
 				title={`${title} per day`}
 				keys={chart.keys}

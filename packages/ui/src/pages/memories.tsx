@@ -10,6 +10,8 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { api } from "../api";
+import { EmptyState } from "../components/empty-state";
+import { PageHeader } from "../components/page-header";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
@@ -137,15 +139,14 @@ export function MemoriesPage() {
 
 	return (
 		<>
-			<h2 className="mb-6 text-2xl font-semibold">Memories</h2>
+			<PageHeader title="Memories" meta={`${total} ${total === 1 ? "memory" : "memories"}`} />
 
-			{/* Search bar */}
-			<div className="mb-4 flex gap-2">
-				<div className="relative flex-1 max-w-md">
-					<Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+			<div className="mb-3 flex gap-2">
+				<div className="relative max-w-md flex-1">
+					<Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
 					<Input
-						className="pl-9"
-						placeholder="Semantic search across memories..."
+						className="pl-8"
+						placeholder="Semantic search across memories"
 						value={searchInput}
 						onChange={(e) => setSearchInput(e.target.value)}
 						onKeyDown={(e) => e.key === "Enter" && handleSearch()}
@@ -161,10 +162,8 @@ export function MemoriesPage() {
 				)}
 			</div>
 
-			{/* Filters */}
-			<div className="mb-4 flex flex-wrap items-end gap-3">
-				<div className="space-y-1">
-					<span className="text-xs text-muted-foreground">Project</span>
+			<div className="mb-4 flex flex-wrap items-center gap-2">
+				<div>
 					<Select
 						value={selectedRemote}
 						onValueChange={(v) => {
@@ -172,7 +171,7 @@ export function MemoriesPage() {
 							setPage(0);
 						}}
 					>
-						<SelectTrigger className="w-48">
+						<SelectTrigger className="w-48" aria-label="Project">
 							<SelectValue placeholder="All projects" />
 						</SelectTrigger>
 						<SelectContent>
@@ -185,8 +184,7 @@ export function MemoriesPage() {
 						</SelectContent>
 					</Select>
 				</div>
-				<div className="space-y-1">
-					<span className="text-xs text-muted-foreground">Scope</span>
+				<div>
 					<Select
 						value={selectedScope}
 						onValueChange={(v) => {
@@ -194,7 +192,7 @@ export function MemoriesPage() {
 							setPage(0);
 						}}
 					>
-						<SelectTrigger className="w-36">
+						<SelectTrigger className="w-32" aria-label="Scope">
 							<SelectValue placeholder="All scopes" />
 						</SelectTrigger>
 						<SelectContent>
@@ -207,8 +205,7 @@ export function MemoriesPage() {
 						</SelectContent>
 					</Select>
 				</div>
-				<div className="space-y-1">
-					<span className="text-xs text-muted-foreground">Type</span>
+				<div>
 					<Select
 						value={selectedType}
 						onValueChange={(v) => {
@@ -216,7 +213,7 @@ export function MemoriesPage() {
 							setPage(0);
 						}}
 					>
-						<SelectTrigger className="w-36">
+						<SelectTrigger className="w-32" aria-label="Type">
 							<SelectValue placeholder="All types" />
 						</SelectTrigger>
 						<SelectContent>
@@ -229,16 +226,17 @@ export function MemoriesPage() {
 						</SelectContent>
 					</Select>
 				</div>
-				<label className="flex items-center gap-1.5 text-sm text-muted-foreground">
+				<label className="flex h-8 items-center gap-1.5 px-1 text-sm text-muted-foreground">
 					<input
 						type="checkbox"
+						className="accent-primary"
 						checked={showDeleted}
 						onChange={(e) => {
 							setShowDeleted(e.target.checked);
 							setPage(0);
 						}}
 					/>
-					Deleted
+					Show deleted
 				</label>
 				{hasFilters && (
 					<Button
@@ -255,25 +253,30 @@ export function MemoriesPage() {
 						Clear filters
 					</Button>
 				)}
-				<p className="ml-auto text-sm text-muted-foreground">
-					{total} {total === 1 ? "memory" : "memories"}
-				</p>
 			</div>
 
 			{memoriesQuery.isLoading && !isSearching ? (
 				<p className="text-sm text-muted-foreground">Loading...</p>
 			) : memories.length === 0 ? (
-				<div className="flex flex-col items-center justify-center rounded-lg border border-dashed py-12">
-					<p className="text-sm text-muted-foreground">
-						{isSearching
-							? "No results found."
+				<EmptyState
+					icon={Search}
+					title={
+						isSearching
+							? "No memories match this search"
 							: hasFilters
-								? "No memories match the current filters."
-								: "No memories stored yet."}
-					</p>
-				</div>
+								? "No memories match the current filters"
+								: "No memories stored yet"
+					}
+					hint={
+						isSearching
+							? "Search is semantic: try describing the memory in other words."
+							: hasFilters
+								? "Clear a filter to widen the list."
+								: "Memories arrive when an agent stores one through the HUSK memory tools."
+					}
+				/>
 			) : (
-				<>
+				<div className="rounded-lg border bg-card">
 					<Table>
 						<TableHeader>
 							<TableRow>
@@ -307,7 +310,7 @@ export function MemoriesPage() {
 											</TableCell>
 											<TableCell className="max-w-[400px]">
 												{m.title && <span className="font-medium">{m.title} </span>}
-												<span className="text-sm text-muted-foreground truncate block">
+												<span className="block truncate text-xs text-muted-foreground">
 													{m.summary.slice(0, 120)}
 												</span>
 											</TableCell>
@@ -323,13 +326,13 @@ export function MemoriesPage() {
 													</Badge>
 												)}
 											</TableCell>
-											<TableCell className="max-w-[150px] truncate text-sm text-muted-foreground">
+											<TableCell className="max-w-[150px] truncate text-muted-foreground">
 												{m.git_remote ?? "—"}
 											</TableCell>
 											<TableCell>
-												<Badge variant="secondary">{m.scope}</Badge>
+												<Badge variant="outline">{m.scope}</Badge>
 											</TableCell>
-											<TableCell className="text-sm text-muted-foreground">
+											<TableCell className="whitespace-nowrap text-muted-foreground">
 												{relativeTime(m.created_at)}
 											</TableCell>
 											<TableCell>
@@ -362,7 +365,7 @@ export function MemoriesPage() {
 											<TableRow key={`${m.id}-detail`}>
 												<TableCell />
 												<TableCell colSpan={isSearching ? 7 : 6} className="pb-4">
-													<div className="rounded-md bg-muted/50 p-4 font-mono text-sm whitespace-pre-wrap">
+													<div className="whitespace-pre-wrap rounded-md bg-muted/60 p-3 font-mono text-xs leading-5">
 														{m.summary}
 													</div>
 												</TableCell>
@@ -373,31 +376,31 @@ export function MemoriesPage() {
 							})}
 						</TableBody>
 					</Table>
+				</div>
+			)}
 
-					{!isSearching && totalPages > 1 && (
-						<div className="mt-4 flex items-center justify-center gap-2">
-							<Button
-								size="sm"
-								variant="outline"
-								disabled={page === 0}
-								onClick={() => setPage((p) => p - 1)}
-							>
-								<ChevronLeft className="h-4 w-4" />
-							</Button>
-							<span className="text-sm text-muted-foreground">
-								Page {page + 1} of {totalPages}
-							</span>
-							<Button
-								size="sm"
-								variant="outline"
-								disabled={page >= totalPages - 1}
-								onClick={() => setPage((p) => p + 1)}
-							>
-								<ChevronRight className="h-4 w-4" />
-							</Button>
-						</div>
-					)}
-				</>
+			{!isSearching && memories.length > 0 && totalPages > 1 && (
+				<div className="mt-3 flex items-center justify-center gap-2">
+					<Button
+						size="sm"
+						variant="outline"
+						disabled={page === 0}
+						onClick={() => setPage((p) => p - 1)}
+					>
+						<ChevronLeft className="h-4 w-4" />
+					</Button>
+					<span className="text-xs tabular-nums text-muted-foreground">
+						Page {page + 1} of {totalPages}
+					</span>
+					<Button
+						size="sm"
+						variant="outline"
+						disabled={page >= totalPages - 1}
+						onClick={() => setPage((p) => p + 1)}
+					>
+						<ChevronRight className="h-4 w-4" />
+					</Button>
+				</div>
 			)}
 		</>
 	);

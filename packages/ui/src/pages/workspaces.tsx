@@ -2,7 +2,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, ChevronUp, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { api } from "../api";
-import { Badge } from "../components/ui/badge";
+import { EmptyState } from "../components/empty-state";
+import { PageHeader } from "../components/page-header";
 import { Button } from "../components/ui/button";
 import {
 	Dialog,
@@ -105,52 +106,56 @@ export function WorkspacesPage() {
 
 	return (
 		<>
-			<div className="mb-6 flex items-center justify-between">
-				<h2 className="text-2xl font-semibold">Workspaces</h2>
-				<Dialog>
-					<DialogTrigger asChild>
-						<Button size="sm">
-							<Plus className="mr-1 h-4 w-4" /> New Workspace
-						</Button>
-					</DialogTrigger>
-					<DialogContent>
-						<DialogHeader>
-							<DialogTitle>Create Workspace</DialogTitle>
-							<DialogDescription>
-								Group related projects so memories can be shared across them.
-							</DialogDescription>
-						</DialogHeader>
-						<div className="space-y-2">
-							<Label htmlFor="ws-name">Name</Label>
-							<Input
-								id="ws-name"
-								placeholder="e.g. client-a"
-								value={newName}
-								onChange={(e) => setNewName(e.target.value)}
-							/>
-						</div>
-						<DialogFooter>
-							<DialogClose asChild>
-								<Button variant="ghost">Cancel</Button>
-							</DialogClose>
-							<DialogClose asChild>
-								<Button
-									disabled={!newName.trim() || createMutation.isPending}
-									onClick={() => createMutation.mutate(newName.trim())}
-								>
-									Create
-								</Button>
-							</DialogClose>
-						</DialogFooter>
-					</DialogContent>
-				</Dialog>
-			</div>
+			<PageHeader
+				title="Workspaces"
+				meta={workspacesQuery.data && String(workspaces.length)}
+				actions={
+					<Dialog>
+						<DialogTrigger asChild>
+							<Button size="sm">
+								<Plus className="h-4 w-4" /> New workspace
+							</Button>
+						</DialogTrigger>
+						<DialogContent>
+							<DialogHeader>
+								<DialogTitle>Create Workspace</DialogTitle>
+								<DialogDescription>
+									Group related projects so memories can be shared across them.
+								</DialogDescription>
+							</DialogHeader>
+							<div className="space-y-2">
+								<Label htmlFor="ws-name">Name</Label>
+								<Input
+									id="ws-name"
+									placeholder="e.g. client-a"
+									value={newName}
+									onChange={(e) => setNewName(e.target.value)}
+								/>
+							</div>
+							<DialogFooter>
+								<DialogClose asChild>
+									<Button variant="ghost">Cancel</Button>
+								</DialogClose>
+								<DialogClose asChild>
+									<Button
+										disabled={!newName.trim() || createMutation.isPending}
+										onClick={() => createMutation.mutate(newName.trim())}
+									>
+										Create
+									</Button>
+								</DialogClose>
+							</DialogFooter>
+						</DialogContent>
+					</Dialog>
+				}
+			/>
 
-			<div className="mb-6 flex items-center justify-between rounded-lg border bg-muted/50 px-4 py-3">
+			<div className="mb-4 flex items-center justify-between gap-4 rounded-lg border bg-card px-4 py-3">
 				<div>
 					<p className="text-sm font-medium">Auto-detect workspaces</p>
 					<p className="text-xs text-muted-foreground">
-						Infer workspace from git remote org name (e.g. github.com/my-org/* → "my-org")
+						Infer the workspace from the git remote's organisation, so github.com/my-org/* becomes
+						"my-org".
 					</p>
 				</div>
 				<Button
@@ -166,170 +171,173 @@ export function WorkspacesPage() {
 			{workspacesQuery.isLoading ? (
 				<p className="text-sm text-muted-foreground">Loading...</p>
 			) : workspaces.length === 0 ? (
-				<div className="flex flex-col items-center justify-center rounded-lg border border-dashed py-12">
-					<p className="text-sm text-muted-foreground">
-						No workspaces yet. Create one to group related projects.
-					</p>
-				</div>
+				<EmptyState
+					title="No workspaces yet"
+					hint="Create one to group related projects so their memories are shared."
+				/>
 			) : (
-				<Table>
-					<TableHeader>
-						<TableRow>
-							<TableHead className="w-[30px]" />
-							<TableHead>Name</TableHead>
-							<TableHead>Projects</TableHead>
-							<TableHead>Created</TableHead>
-							<TableHead className="w-[50px]" />
-						</TableRow>
-					</TableHeader>
-					<TableBody>
-						{workspaces.map((ws) => (
-							<>
-								<TableRow key={ws.id}>
-									<TableCell>
-										<Button
-											size="icon"
-											variant="ghost"
-											className="h-6 w-6"
-											onClick={() => setExpandedId(expandedId === ws.id ? null : ws.id)}
-										>
-											{expandedId === ws.id ? (
-												<ChevronUp className="h-4 w-4" />
-											) : (
-												<ChevronDown className="h-4 w-4" />
-											)}
-										</Button>
-									</TableCell>
-									<TableCell className="font-medium">{ws.name}</TableCell>
-									<TableCell>
-										<Badge variant="secondary">{ws.project_count}</Badge>
-									</TableCell>
-									<TableCell className="text-sm text-muted-foreground">
-										{relativeTime(ws.created_at)}
-									</TableCell>
-									<TableCell>
-										<Button
-											size="icon"
-											variant="ghost"
-											aria-label="Delete workspace"
-											disabled={deleteMutation.isPending}
-											onClick={() => deleteMutation.mutate(ws.id)}
-										>
-											<Trash2 className="h-4 w-4" />
-										</Button>
-									</TableCell>
-								</TableRow>
-								{expandedId === ws.id && (
-									<TableRow key={`${ws.id}-detail`}>
-										<TableCell colSpan={5} className="bg-muted/50 p-4">
-											{detailQuery.isLoading ? (
-												<p className="text-sm text-muted-foreground">Loading...</p>
-											) : (
-												<div className="space-y-3">
-													<div className="flex items-center justify-between">
-														<p className="text-xs font-medium uppercase text-muted-foreground">
-															Assigned Projects
-														</p>
-														<Dialog
-															open={assignWorkspaceId === ws.id}
-															onOpenChange={(open) => setAssignWorkspaceId(open ? ws.id : null)}
-														>
-															<DialogTrigger asChild>
-																<Button size="sm" variant="outline">
-																	<Plus className="mr-1 h-3 w-3" /> Assign Project
-																</Button>
-															</DialogTrigger>
-															<DialogContent>
-																<DialogHeader>
-																	<DialogTitle>Assign Project</DialogTitle>
-																	<DialogDescription>
-																		Add a project to "{ws.name}".
-																	</DialogDescription>
-																</DialogHeader>
-																<div className="space-y-2">
-																	<Label>Project</Label>
-																	<Input
-																		placeholder="Search projects..."
-																		value={assignRemote}
-																		onChange={(e) => setAssignRemote(e.target.value)}
-																	/>
-																	{assignRemote && (
-																		<div className="max-h-40 overflow-y-auto rounded-md border">
-																			{projects
-																				.filter((p) =>
-																					p.toLowerCase().includes(assignRemote.toLowerCase()),
-																				)
-																				.map((p) => (
-																					<button
-																						key={p}
-																						type="button"
-																						className={`w-full px-3 py-1.5 text-left text-sm hover:bg-accent ${p === assignRemote ? "bg-accent font-medium" : ""}`}
-																						onClick={() => setAssignRemote(p)}
-																					>
-																						{p}
-																					</button>
-																				))}
-																		</div>
-																	)}
-																</div>
-																<DialogFooter>
-																	<DialogClose asChild>
-																		<Button variant="ghost">Cancel</Button>
-																	</DialogClose>
-																	<DialogClose asChild>
+				<div className="rounded-lg border bg-card">
+					<Table>
+						<TableHeader>
+							<TableRow>
+								<TableHead className="w-[30px]" />
+								<TableHead>Name</TableHead>
+								<TableHead>Projects</TableHead>
+								<TableHead>Created</TableHead>
+								<TableHead className="w-[50px]" />
+							</TableRow>
+						</TableHeader>
+						<TableBody>
+							{workspaces.map((ws) => (
+								<>
+									<TableRow key={ws.id}>
+										<TableCell>
+											<Button
+												size="icon"
+												variant="ghost"
+												className="h-6 w-6"
+												onClick={() => setExpandedId(expandedId === ws.id ? null : ws.id)}
+											>
+												{expandedId === ws.id ? (
+													<ChevronUp className="h-4 w-4" />
+												) : (
+													<ChevronDown className="h-4 w-4" />
+												)}
+											</Button>
+										</TableCell>
+										<TableCell className="font-medium">{ws.name}</TableCell>
+										<TableCell className="tabular-nums text-muted-foreground">
+											{ws.project_count}
+										</TableCell>
+										<TableCell className="whitespace-nowrap text-muted-foreground">
+											{relativeTime(ws.created_at)}
+										</TableCell>
+										<TableCell>
+											<Button
+												size="icon"
+												variant="ghost"
+												aria-label="Delete workspace"
+												disabled={deleteMutation.isPending}
+												onClick={() => deleteMutation.mutate(ws.id)}
+											>
+												<Trash2 className="h-4 w-4" />
+											</Button>
+										</TableCell>
+									</TableRow>
+									{expandedId === ws.id && (
+										<TableRow key={`${ws.id}-detail`}>
+											<TableCell colSpan={5} className="bg-muted/40 p-4">
+												{detailQuery.isLoading ? (
+													<p className="text-sm text-muted-foreground">Loading...</p>
+												) : (
+													<div className="space-y-3">
+														<div className="flex items-center justify-between">
+															<p className="text-xs font-medium text-muted-foreground">
+																Assigned projects
+															</p>
+															<Dialog
+																open={assignWorkspaceId === ws.id}
+																onOpenChange={(open) => setAssignWorkspaceId(open ? ws.id : null)}
+															>
+																<DialogTrigger asChild>
+																	<Button size="sm" variant="outline">
+																		<Plus className="h-3.5 w-3.5" /> Assign project
+																	</Button>
+																</DialogTrigger>
+																<DialogContent>
+																	<DialogHeader>
+																		<DialogTitle>Assign Project</DialogTitle>
+																		<DialogDescription>
+																			Add a project to "{ws.name}".
+																		</DialogDescription>
+																	</DialogHeader>
+																	<div className="space-y-2">
+																		<Label>Project</Label>
+																		<Input
+																			placeholder="Search projects..."
+																			value={assignRemote}
+																			onChange={(e) => setAssignRemote(e.target.value)}
+																		/>
+																		{assignRemote && (
+																			<div className="max-h-40 overflow-y-auto rounded-md border">
+																				{projects
+																					.filter((p) =>
+																						p.toLowerCase().includes(assignRemote.toLowerCase()),
+																					)
+																					.map((p) => (
+																						<button
+																							key={p}
+																							type="button"
+																							className={`w-full px-3 py-1.5 text-left text-sm hover:bg-accent ${p === assignRemote ? "bg-accent font-medium" : ""}`}
+																							onClick={() => setAssignRemote(p)}
+																						>
+																							{p}
+																						</button>
+																					))}
+																			</div>
+																		)}
+																	</div>
+																	<DialogFooter>
+																		<DialogClose asChild>
+																			<Button variant="ghost">Cancel</Button>
+																		</DialogClose>
+																		<DialogClose asChild>
+																			<Button
+																				disabled={!assignRemote || assignMutation.isPending}
+																				onClick={() =>
+																					assignMutation.mutate({
+																						workspaceId: ws.id,
+																						gitRemote: assignRemote,
+																					})
+																				}
+																			>
+																				Assign
+																			</Button>
+																		</DialogClose>
+																	</DialogFooter>
+																</DialogContent>
+															</Dialog>
+														</div>
+														{(detailQuery.data?.projects ?? []).length === 0 ? (
+															<p className="text-sm text-muted-foreground">No projects assigned.</p>
+														) : (
+															<div className="space-y-1">
+																{detailQuery.data?.projects.map((remote) => (
+																	<div
+																		key={remote}
+																		className="flex items-center justify-between rounded-md border bg-card px-3 py-1.5 text-sm"
+																	>
+																		<span className="truncate font-mono text-xs text-muted-foreground">
+																			{remote}
+																		</span>
 																		<Button
-																			disabled={!assignRemote || assignMutation.isPending}
+																			size="icon"
+																			variant="ghost"
+																			className="h-6 w-6 shrink-0"
+																			disabled={removeMutation.isPending}
 																			onClick={() =>
-																				assignMutation.mutate({
+																				removeMutation.mutate({
 																					workspaceId: ws.id,
-																					gitRemote: assignRemote,
+																					gitRemote: remote,
 																				})
 																			}
 																		>
-																			Assign
+																			<Trash2 className="h-3 w-3" />
 																		</Button>
-																	</DialogClose>
-																</DialogFooter>
-															</DialogContent>
-														</Dialog>
+																	</div>
+																))}
+															</div>
+														)}
 													</div>
-													{(detailQuery.data?.projects ?? []).length === 0 ? (
-														<p className="text-sm text-muted-foreground">No projects assigned.</p>
-													) : (
-														<div className="space-y-1">
-															{detailQuery.data?.projects.map((remote) => (
-																<div
-																	key={remote}
-																	className="flex items-center justify-between rounded border bg-background px-3 py-2 text-sm"
-																>
-																	<span className="truncate text-muted-foreground">{remote}</span>
-																	<Button
-																		size="icon"
-																		variant="ghost"
-																		className="h-6 w-6 shrink-0"
-																		disabled={removeMutation.isPending}
-																		onClick={() =>
-																			removeMutation.mutate({
-																				workspaceId: ws.id,
-																				gitRemote: remote,
-																			})
-																		}
-																	>
-																		<Trash2 className="h-3 w-3" />
-																	</Button>
-																</div>
-															))}
-														</div>
-													)}
-												</div>
-											)}
-										</TableCell>
-									</TableRow>
-								)}
-							</>
-						))}
-					</TableBody>
-				</Table>
+												)}
+											</TableCell>
+										</TableRow>
+									)}
+								</>
+							))}
+						</TableBody>
+					</Table>
+				</div>
 			)}
 		</>
 	);

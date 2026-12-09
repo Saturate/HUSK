@@ -1,6 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { type ModelDetail, api } from "../api";
+import { EmptyState } from "../components/empty-state";
+import { PageHeader, SectionHeader } from "../components/page-header";
+import { Button } from "../components/ui/button";
 import {
 	Table,
 	TableBody,
@@ -10,15 +13,9 @@ import {
 	TableRow,
 } from "../components/ui/table";
 import { formatCost, formatTokens } from "../lib/format";
+import { type ColorMode, MAX_SERIES, slotColor, useColorMode } from "../lib/viz/palette";
 
-const FAMILY_COLORS: Record<string, string> = {
-	"opus-4-8": "bg-red-500",
-	"opus-4-6": "bg-blue-500",
-	"haiku-4-5": "bg-green-500",
-	"fable-5": "bg-purple-500",
-	"sonnet-4-6": "bg-amber-500",
-};
-const DEFAULT_COLOR = "bg-cyan-500";
+const OTHER_COLOR = "#8a8a86";
 
 interface ModelFamily {
 	family: string;
@@ -34,7 +31,7 @@ function getFamily(model: string): string {
 		.replace(/-\d{8}$/, "");
 }
 
-function groupIntoFamilies(models: ModelDetail[]): ModelFamily[] {
+function groupIntoFamilies(models: ModelDetail[], mode: ColorMode): ModelFamily[] {
 	const map = new Map<string, ModelDetail[]>();
 	for (const m of models) {
 		const fam = getFamily(m.model);
@@ -75,13 +72,17 @@ function groupIntoFamilies(models: ModelDetail[]): ModelFamily[] {
 
 		families.push({
 			family,
-			color: FAMILY_COLORS[family] ?? DEFAULT_COLOR,
+			color: OTHER_COLOR,
 			combined,
 			variants: variants.sort((a, b) => b.total_turns - a.total_turns),
 		});
 	}
 
-	return families.sort((a, b) => b.combined.total_cost_usd - a.combined.total_cost_usd);
+	families.sort((a, b) => b.combined.total_cost_usd - a.combined.total_cost_usd);
+	return families.map((f, i) => ({
+		...f,
+		color: i < MAX_SERIES ? slotColor(i + 1, mode) : OTHER_COLOR,
+	}));
 }
 
 function ComparisonChart({
@@ -101,10 +102,8 @@ function ComparisonChart({
 	if (max === 0) return null;
 
 	return (
-		<div className="mb-8">
-			<h3 className="mb-3 text-sm font-medium text-muted-foreground uppercase tracking-wider">
-				{title}
-			</h3>
+		<div className="mb-6 last:mb-0">
+			<h3 className="mb-2 text-xs font-medium text-muted-foreground">{title}</h3>
 			<div className="space-y-1">
 				{families.map((f) => {
 					const val = getValue(f.combined);
@@ -114,31 +113,25 @@ function ComparisonChart({
 							{/* Family bar */}
 							<div className="flex items-center gap-3">
 								<div
-									className="w-28 shrink-0 truncate text-right text-sm font-medium"
+									className="w-28 shrink-0 truncate text-right font-mono text-xs"
 									title={f.family}
 								>
 									{f.family}
 								</div>
-								<div className="flex-1">
-									<div className="flex items-center gap-2">
-										<div className="h-7 flex-1 overflow-hidden rounded bg-muted">
-											<div
-												className={`h-full rounded ${f.color} flex items-center`}
-												style={{ width: `${pct}%`, minWidth: pct > 0 ? "2px" : "0" }}
-											>
-												{pct > 20 && (
-													<span className="px-2 text-xs font-semibold text-white">
-														{formatFn(val)}
-													</span>
-												)}
-											</div>
-										</div>
-										{pct <= 20 && (
-											<span className="shrink-0 text-xs text-muted-foreground">
-												{formatFn(val)}
-											</span>
-										)}
+								<div className="flex flex-1 items-center gap-3">
+									<div className="h-4 flex-1 overflow-hidden rounded-sm bg-muted">
+										<div
+											className="h-full rounded-sm"
+											style={{
+												width: `${pct}%`,
+												minWidth: pct > 0 ? "2px" : "0",
+												background: f.color,
+											}}
+										/>
 									</div>
+									<span className="w-16 shrink-0 text-right text-xs font-medium tabular-nums">
+										{formatFn(val)}
+									</span>
 								</div>
 							</div>
 							{/* Variant sub-bars */}
@@ -151,23 +144,25 @@ function ComparisonChart({
 									return (
 										<div key={v.model} className="flex items-center gap-3 ml-4">
 											<div
-												className="w-24 shrink-0 truncate text-right text-xs text-muted-foreground"
+												className="w-24 shrink-0 truncate text-right font-mono text-[11px] text-muted-foreground"
 												title={v.model}
 											>
 												{label}
 											</div>
-											<div className="flex-1">
-												<div className="flex items-center gap-2">
-													<div className="h-3.5 flex-1 overflow-hidden rounded bg-muted">
-														<div
-															className={`h-full rounded ${f.color} opacity-60`}
-															style={{ width: `${vpct}%`, minWidth: vpct > 0 ? "2px" : "0" }}
-														/>
-													</div>
-													<span className="shrink-0 text-xs text-muted-foreground">
-														{formatFn(vval)}
-													</span>
+											<div className="flex flex-1 items-center gap-3">
+												<div className="h-2.5 flex-1 overflow-hidden rounded-sm bg-muted">
+													<div
+														className="h-full rounded-sm opacity-60"
+														style={{
+															width: `${vpct}%`,
+															minWidth: vpct > 0 ? "2px" : "0",
+															background: f.color,
+														}}
+													/>
 												</div>
+												<span className="w-16 shrink-0 text-right text-xs tabular-nums text-muted-foreground">
+													{formatFn(vval)}
+												</span>
 											</div>
 										</div>
 									);
@@ -186,34 +181,37 @@ export function ModelsPage() {
 		queryFn: () => api.getModelDetails(),
 	});
 
+	const mode = useColorMode();
 	const [showVariants, setShowVariants] = useState(false);
 	const allModels = modelsQuery.data ?? [];
 	const meaningful = allModels.filter((m) => m.total_turns >= 100);
-	const families = groupIntoFamilies(meaningful);
+	const families = groupIntoFamilies(meaningful, mode);
 
 	return (
 		<>
-			<h2 className="mb-2 text-2xl font-semibold">Models</h2>
-			<p className="mb-6 text-sm text-muted-foreground">
-				Model families compared (100+ turns). Variants like [1m] shown as sub-bars.
-			</p>
+			<PageHeader
+				title="Models"
+				description="Model families with 100 or more turns, compared per turn. Variants such as [1m] show as sub-bars."
+				actions={
+					!modelsQuery.isLoading &&
+					families.length > 0 && (
+						<Button variant="outline" size="sm" onClick={() => setShowVariants(!showVariants)}>
+							{showVariants ? "Hide variants" : "Show variants"}
+						</Button>
+					)
+				}
+			/>
 
 			{modelsQuery.isLoading ? (
 				<p className="text-sm text-muted-foreground">Loading...</p>
 			) : families.length === 0 ? (
-				<p className="text-sm text-muted-foreground">No model data yet.</p>
+				<EmptyState
+					title="No model data yet"
+					hint="Models appear once a session has used one for at least 100 turns."
+				/>
 			) : (
 				<>
-					<div className="mb-10 rounded-lg border bg-card p-6">
-						<div className="mb-4 flex items-center justify-end">
-							<button
-								type="button"
-								onClick={() => setShowVariants(!showVariants)}
-								className="text-xs text-muted-foreground hover:text-foreground transition-colors"
-							>
-								{showVariants ? "Hide variants" : "Show variants"}
-							</button>
-						</div>
+					<div className="mb-8 rounded-lg border bg-card p-4">
 						<ComparisonChart
 							title="Output tokens per turn"
 							families={families}
@@ -244,7 +242,7 @@ export function ModelsPage() {
 						/>
 					</div>
 
-					<h3 className="mb-3 text-lg font-medium">All variants</h3>
+					<SectionHeader title="All variants" meta={`${allModels.length}`} />
 					<ModelTable models={allModels} />
 				</>
 			)}
@@ -254,7 +252,7 @@ export function ModelsPage() {
 
 function ModelTable({ models }: { models: ModelDetail[] }) {
 	return (
-		<div className="overflow-x-auto">
+		<div className="overflow-x-auto rounded-lg border bg-card">
 			<Table>
 				<TableHeader>
 					<TableRow>
@@ -271,20 +269,26 @@ function ModelTable({ models }: { models: ModelDetail[] }) {
 				<TableBody>
 					{models.map((m) => (
 						<TableRow key={m.model}>
-							<TableCell className="text-sm font-medium">{m.model}</TableCell>
-							<TableCell className="text-right text-sm">{m.session_count}</TableCell>
-							<TableCell className="text-right text-sm">{m.total_turns.toLocaleString()}</TableCell>
-							<TableCell className="text-right text-sm font-medium">
+							<TableCell className="font-mono text-xs">{m.model}</TableCell>
+							<TableCell className="text-right tabular-nums text-muted-foreground">
+								{m.session_count}
+							</TableCell>
+							<TableCell className="text-right tabular-nums text-muted-foreground">
+								{m.total_turns.toLocaleString()}
+							</TableCell>
+							<TableCell className="text-right font-medium tabular-nums">
 								{formatTokens(m.avg_output_per_turn)}
 							</TableCell>
-							<TableCell className="text-right text-sm">
+							<TableCell className="text-right tabular-nums text-muted-foreground">
 								{formatTokens(m.avg_input_per_turn)}
 							</TableCell>
-							<TableCell className="text-right text-sm">
+							<TableCell className="text-right tabular-nums text-muted-foreground">
 								{formatCost(m.avg_cost_per_turn)}
 							</TableCell>
-							<TableCell className="text-right text-sm">{formatCost(m.total_cost_usd)}</TableCell>
-							<TableCell className="text-right text-sm">
+							<TableCell className="text-right font-medium tabular-nums">
+								{formatCost(m.total_cost_usd)}
+							</TableCell>
+							<TableCell className="text-right tabular-nums text-muted-foreground">
 								{m.cache_hit_rate ? `${(m.cache_hit_rate * 100).toFixed(1)}%` : "n/a"}
 							</TableCell>
 						</TableRow>
