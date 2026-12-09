@@ -1,6 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useElementWidth } from "../../components/charts/shared";
-import { type Exchange, type MinimapLane, type MinimapMark, minimapMarks } from "../../lib/conversation";
+import {
+	type Exchange,
+	type MinimapLane,
+	type MinimapMark,
+	minimapMarks,
+} from "../../lib/conversation";
 import { TOOL_CATEGORY_COLORS, TOOL_CATEGORY_LABELS, toolCategory } from "../../lib/tool-category";
 import { STATUS, useColorMode } from "../../lib/viz/palette";
 
@@ -55,7 +60,9 @@ export function ChatMinimap({
 		canvas.height = HEIGHT * dpr;
 		ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 		ctx.clearRect(0, 0, width, HEIGHT);
-		const muted = getComputedStyle(document.documentElement).getPropertyValue("--muted-foreground").trim() || "#999";
+		const muted =
+			getComputedStyle(document.documentElement).getPropertyValue("--muted-foreground").trim() ||
+			"#999";
 		const tools = TOOL_CATEGORY_COLORS[mode];
 		const slotW = width / Math.max(1, slots);
 		for (const m of marks) {
@@ -66,7 +73,12 @@ export function ChatMinimap({
 				ctx.fillRect(Math.round(x), top, 1, LANE_H);
 			} else if (m.lane === "tool") {
 				ctx.fillStyle = tools[toolCategory(m.event.tool_name)];
-				ctx.fillRect(x - Math.max(1, slotW) / 2, top + 1, Math.max(1, Math.min(2, slotW)), LANE_H - 2);
+				ctx.fillRect(
+					x - Math.max(1, slotW) / 2,
+					top + 1,
+					Math.max(1, Math.min(2, slotW)),
+					LANE_H - 2,
+				);
 			} else {
 				ctx.fillStyle =
 					m.kind === "error" || m.kind === "compaction" || m.kind === "subagent"
@@ -99,6 +111,24 @@ export function ChatMinimap({
 		return best;
 	}
 
+	const notable = useMemo(() => marks.filter((m) => m.lane === "marker"), [marks]);
+
+	function onKey(e: React.KeyboardEvent<HTMLCanvasElement>) {
+		if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+			e.preventDefault();
+			const at = hover ? notable.indexOf(hover.mark) : -1;
+			const next =
+				notable[
+					e.key === "ArrowRight" ? Math.min(notable.length - 1, at + 1) : Math.max(0, at - 1)
+				];
+			if (next) setHover({ mark: next, x: xOf(next.index) });
+		} else if (e.key === "Enter" && hover) {
+			onJump(hover.mark.event.span_id);
+		} else if (e.key === "Escape") {
+			setHover(null);
+		}
+	}
+
 	if (slots < 2) return null;
 
 	return (
@@ -106,9 +136,11 @@ export function ChatMinimap({
 			<canvas
 				ref={canvasRef}
 				style={{ width, height: HEIGHT }}
-				className="block cursor-pointer rounded-md bg-muted/40"
-				aria-label={`Overview of ${slots} chat rows. Click to jump.`}
+				className="block cursor-pointer rounded-md bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+				aria-label={`Overview of ${slots} chat rows. Click to jump; arrow keys step through failures, compactions and subagents, Enter jumps.`}
 				role="img"
+				tabIndex={0}
+				onKeyDown={onKey}
 				onMouseMove={(e) => {
 					const mark = hitTest(e.clientX, e.currentTarget.getBoundingClientRect());
 					setHover(mark ? { mark, x: xOf(mark.index) } : null);
