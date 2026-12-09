@@ -30,12 +30,12 @@ export function RecentMemoriesCard() {
 	return (
 		<Card>
 			<CardHeader>
-				<CardTitle>Recent Memories</CardTitle>
+				<CardTitle>Recent memories</CardTitle>
 				<CardDescription>Last 5 memories stored across all projects.</CardDescription>
 			</CardHeader>
-			<CardContent>
+			<CardContent className="px-0 pb-2">
 				{memories.length === 0 ? (
-					<p className="py-4 text-center text-sm text-muted-foreground">No memories yet.</p>
+					<p className="px-4 pb-4 text-sm text-muted-foreground">No memories yet.</p>
 				) : (
 					<Table>
 						<TableHeader>
@@ -50,11 +50,9 @@ export function RecentMemoriesCard() {
 							{memories.map((m) => (
 								<TableRow key={m.id}>
 									<TableCell className="max-w-xs truncate font-medium">{m.summary}</TableCell>
-									<TableCell className="text-sm text-muted-foreground">
-										{m.git_remote ?? "—"}
-									</TableCell>
-									<TableCell className="text-sm">{m.scope}</TableCell>
-									<TableCell className="text-sm text-muted-foreground">
+									<TableCell className="text-muted-foreground">{m.git_remote ?? "—"}</TableCell>
+									<TableCell>{m.scope}</TableCell>
+									<TableCell className="whitespace-nowrap text-muted-foreground">
 										{relativeTime(m.created_at)}
 									</TableCell>
 								</TableRow>

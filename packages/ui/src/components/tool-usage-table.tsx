@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { ToolStat } from "../api";
+import { cn } from "../lib/utils";
 import { Badge } from "./ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui/table";
 
@@ -91,17 +92,19 @@ export function ToolUsageTable({ tools }: { tools: ToolStat[] }) {
 function ToolRow({ name, stat, indent }: { name: string; stat: ToolStat; indent?: boolean }) {
 	return (
 		<TableRow>
-			<TableCell className={`text-sm font-medium ${indent ? "pl-8" : ""}`}>
-				{indent ? <span className="mr-1 text-muted-foreground">{"└"}</span> : null}
+			<TableCell className={cn("font-medium", indent && "pl-8 font-normal text-muted-foreground")}>
+				{indent ? <span className="mr-1.5 text-muted-foreground/60">{"└"}</span> : null}
 				{name}
 			</TableCell>
-			<TableCell className="text-right text-sm">{stat.call_count}</TableCell>
-			<TableCell className="text-right text-sm">{stat.failure_count}</TableCell>
-			<TableCell className="text-right text-sm">
+			<TableCell className="text-right tabular-nums">{stat.call_count.toLocaleString()}</TableCell>
+			<TableCell className="text-right tabular-nums text-muted-foreground">
+				{stat.failure_count.toLocaleString()}
+			</TableCell>
+			<TableCell className="text-right tabular-nums">
 				<FailureRateBadge rate={stat.failure_rate} />
 			</TableCell>
-			<TableCell className="text-right text-sm text-muted-foreground">
-				{stat.avg_duration_ms > 0 ? `${Math.round(stat.avg_duration_ms)}ms` : "—"}
+			<TableCell className="text-right tabular-nums text-muted-foreground">
+				{stat.avg_duration_ms > 0 ? `${Math.round(stat.avg_duration_ms)} ms` : "—"}
 			</TableCell>
 		</TableRow>
 	);
@@ -114,19 +117,27 @@ function McpGroupRows({
 }: { group: McpGroup; isExpanded: boolean; onToggle: () => void }) {
 	return (
 		<>
-			<TableRow className="cursor-pointer hover:bg-muted/50" onClick={onToggle}>
-				<TableCell className="text-sm font-medium">
-					<span className="mr-1 text-muted-foreground">{isExpanded ? "▾" : "▸"}</span>
+			<TableRow className="cursor-pointer" onClick={onToggle}>
+				<TableCell className="font-medium">
+					<span className="mr-1.5 inline-block w-3 text-muted-foreground">
+						{isExpanded ? "▾" : "▸"}
+					</span>
 					mcp: {group.server}
-					<span className="ml-2 text-xs text-muted-foreground">({group.tools.length} tools)</span>
+					<span className="ml-2 text-xs font-normal text-muted-foreground">
+						{group.tools.length} tools
+					</span>
 				</TableCell>
-				<TableCell className="text-right text-sm">{group.totalCalls}</TableCell>
-				<TableCell className="text-right text-sm">{group.totalFailures}</TableCell>
-				<TableCell className="text-right text-sm">
+				<TableCell className="text-right tabular-nums">
+					{group.totalCalls.toLocaleString()}
+				</TableCell>
+				<TableCell className="text-right tabular-nums text-muted-foreground">
+					{group.totalFailures.toLocaleString()}
+				</TableCell>
+				<TableCell className="text-right tabular-nums">
 					<FailureRateBadge rate={group.failureRate} />
 				</TableCell>
-				<TableCell className="text-right text-sm text-muted-foreground">
-					{group.avgDuration > 0 ? `${Math.round(group.avgDuration)}ms` : "—"}
+				<TableCell className="text-right tabular-nums text-muted-foreground">
+					{group.avgDuration > 0 ? `${Math.round(group.avgDuration)} ms` : "—"}
 				</TableCell>
 			</TableRow>
 			{isExpanded &&
@@ -140,11 +151,7 @@ function McpGroupRows({
 
 function FailureRateBadge({ rate }: { rate: number }) {
 	if (rate > 0.1) {
-		return (
-			<Badge variant="destructive" className="text-xs">
-				{(rate * 100).toFixed(1)}%
-			</Badge>
-		);
+		return <Badge variant="destructive">{(rate * 100).toFixed(1)}%</Badge>;
 	}
 	return <span className="text-muted-foreground">{(rate * 100).toFixed(1)}%</span>;
 }

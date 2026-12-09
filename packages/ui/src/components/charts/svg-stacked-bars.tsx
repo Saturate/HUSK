@@ -48,13 +48,13 @@ export function SvgStackedBars({
 					<g transform={`translate(${MARGIN.left},${MARGIN.top})`}>
 						{ticks.map((t) => (
 							<g key={t} transform={`translate(0,${y(t)})`}>
-								<line x2={plotW} className="stroke-border" strokeOpacity={t === 0 ? 1 : 0.4} />
+								<line x2={plotW} className="stroke-border" strokeOpacity={t === 0 ? 1 : 0.6} />
 								<text
 									x={-8}
 									dy="0.32em"
 									textAnchor="end"
-									className="fill-muted-foreground"
-									fontSize={11}
+									className="fill-muted-foreground tabular-nums"
+									fontSize={10.5}
 								>
 									{format(t)}
 								</text>
@@ -96,7 +96,7 @@ export function SvgStackedBars({
 											y={plotH + 16}
 											textAnchor="middle"
 											className="fill-muted-foreground"
-											fontSize={11}
+											fontSize={10.5}
 										>
 											{shortDate(d.date)}
 										</text>

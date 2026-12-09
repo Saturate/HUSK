@@ -42,7 +42,7 @@ function nearest(segments: UsagePoint[][], t: number): UsagePoint | null {
 function Tip({ point, x, y }: { point: UsagePoint; x: number; y: number }) {
 	return (
 		<div
-			className="pointer-events-none absolute z-10 rounded-md border bg-popover px-2 py-1 text-xs text-popover-foreground shadow"
+			className="pointer-events-none absolute z-10 rounded-md border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-lg"
 			style={{ left: x + 10, top: Math.max(0, y - 30) }}
 		>
 			<span className="font-medium tabular-nums">{Math.round(point.value)}% used</span>
@@ -94,14 +94,14 @@ export function SvgUsageLine({
 								y1={y(t)}
 								y2={y(t)}
 								className="stroke-border"
-								strokeOpacity={t === 0 ? 1 : 0.4}
+								strokeOpacity={t === 0 ? 1 : 0.6}
 							/>
 							<text
 								x={-8}
 								y={y(t)}
 								dy="0.32em"
 								textAnchor="end"
-								className="fill-muted-foreground text-[11px]"
+								className="fill-muted-foreground text-[10.5px] tabular-nums"
 							>
 								{t}%
 							</text>
@@ -113,7 +113,7 @@ export function SvgUsageLine({
 							x={x(t)}
 							y={plotH + 16}
 							textAnchor="middle"
-							className="fill-muted-foreground text-[11px]"
+							className="fill-muted-foreground text-[10.5px]"
 						>
 							{tickLabel(t, to - from)}
 						</text>

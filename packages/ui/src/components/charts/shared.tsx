@@ -80,10 +80,10 @@ export function ChartLegend({
 }) {
 	if (keys.length < 2) return null;
 	return (
-		<ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+		<ul className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
 			{keys.map((k) => (
 				<li key={k} className="flex items-center gap-1.5">
-					<span className="h-2.5 w-2.5 rounded-sm" style={{ background: colors[k] }} />
+					<span className="h-2 w-2 rounded-[2px]" style={{ background: colors[k] }} />
 					{labels[k] ?? k}
 				</li>
 			))}
@@ -113,7 +113,7 @@ export function DayTooltip({
 	const rows = [...keys].reverse().filter((k) => (state.point.values[k] ?? 0) > 0);
 	return (
 		<div
-			className="pointer-events-none absolute z-10 min-w-40 -translate-x-1/2 -translate-y-full rounded-md border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-md"
+			className="pointer-events-none absolute z-10 min-w-40 -translate-x-1/2 -translate-y-full rounded-md border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-lg"
 			style={{ left: state.x, top: state.y - 8 }}
 			role="tooltip"
 		>
@@ -153,14 +153,14 @@ export function ChartFrame({
 }) {
 	const [table, setTable] = useState(false);
 	return (
-		<section className="rounded-lg border p-4">
+		<section className="rounded-lg border bg-card p-4">
 			<div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-				<h3 className="text-sm font-medium">{title}</h3>
+				<h3 className="text-xs font-medium text-muted-foreground">{title}</h3>
 				<div className="flex flex-wrap items-center gap-4">
 					<ChartLegend keys={keys} colors={colors} labels={labels} />
 					<button
 						type="button"
-						className="text-xs text-muted-foreground underline-offset-2 hover:underline"
+						className="rounded px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 						onClick={() => setTable(!table)}
 					>
 						{table ? "Chart" : "Table"}
@@ -172,25 +172,25 @@ export function ChartFrame({
 					<table className="w-full text-xs tabular-nums">
 						<thead className="text-muted-foreground">
 							<tr>
-								<th className="py-1 text-left font-normal">Day</th>
+								<th className="py-1 text-left font-medium">Day</th>
 								{keys.map((k) => (
-									<th key={k} className="py-1 text-right font-normal">
+									<th key={k} className="py-1 text-right font-medium">
 										{labels[k] ?? k}
 									</th>
 								))}
-								<th className="py-1 text-right font-normal">Total</th>
+								<th className="py-1 text-right font-medium">Total</th>
 							</tr>
 						</thead>
 						<tbody>
 							{data.map((d) => (
-								<tr key={d.date} className="border-t border-border/50">
+								<tr key={d.date} className="border-t border-border/60">
 									<td className="py-1">{longDate(d.date)}</td>
 									{keys.map((k) => (
 										<td key={k} className="py-1 text-right">
 											{format(d.values[k] ?? 0)}
 										</td>
 									))}
-									<td className="py-1 text-right">{format(d.total)}</td>
+									<td className="py-1 text-right font-medium">{format(d.total)}</td>
 								</tr>
 							))}
 						</tbody>

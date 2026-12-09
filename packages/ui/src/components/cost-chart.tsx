@@ -19,7 +19,7 @@ export function CostChart({ data }: { data: DailyCost[] }) {
 	const totalHeight = CHART_HEIGHT + LABEL_HEIGHT + 10;
 
 	return (
-		<div className="overflow-x-auto rounded-lg border p-4">
+		<div className="overflow-x-auto rounded-lg border bg-card p-4">
 			<svg
 				viewBox={`0 0 ${totalWidth} ${totalHeight}`}
 				className="w-full"
