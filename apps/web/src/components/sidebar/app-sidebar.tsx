@@ -47,7 +47,7 @@ export function AppSidebar() {
 		<aside
 			className={cn(
 				"flex h-full shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground",
-				compact ? "w-[60px]" : "w-56",
+				compact ? "w-[72px]" : "w-56",
 				isMobile && "fixed inset-y-0 left-0 z-40 shadow-xl transition-transform duration-200",
 				isMobile && !isOpen && "-translate-x-full",
 				isMobile && isOpen && "translate-x-0",

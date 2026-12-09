@@ -34,7 +34,7 @@ export function SidebarItem({ icon: Icon, to, label, disabled }: SidebarItemProp
 				title={label}
 				aria-current={isActive ? "page" : undefined}
 				className={cn(
-					"flex flex-col items-center gap-0.5 rounded-md px-1 py-1.5 transition-colors",
+					"flex flex-col items-center gap-0.5 rounded-md px-0.5 py-1.5 transition-colors",
 					"hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground",
 					isActive && "bg-sidebar-accent text-sidebar-accent-foreground",
 				)}
