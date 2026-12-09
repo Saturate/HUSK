@@ -4,6 +4,8 @@ import {
 	ChevronDown,
 	ChevronRight,
 	ChevronUp,
+	ChevronsDown,
+	ChevronsUp,
 	Minimize2,
 	Search,
 	TriangleAlert,
@@ -33,6 +35,7 @@ import {
 	eventStart,
 	findMatches,
 	locateSpan,
+	maxParallel,
 } from "../../lib/conversation";
 import { formatCost, formatTokens } from "../../lib/format";
 import { type Inline, parseMarkdown } from "../../lib/markdown";
@@ -307,6 +310,33 @@ function StatsLine({ stats, className }: { stats: Stats; className?: string }) {
 	);
 }
 
+const CHIP = "rounded border px-1.5 py-px font-mono text-[10px] tabular-nums text-muted-foreground";
+
+function modelName(model: string): string {
+	return model.replace(/^claude-/, "").replace(/-\d{8}$/, "");
+}
+
+function ReplyMeta({ turn }: { turn: SessionEvent | null }) {
+	if (!turn) return null;
+	const ms = turn.ended_at ? eventEnd(turn) - eventStart(turn) : 0;
+	const chips = [
+		turn.model ? modelName(turn.model) : null,
+		ms > 0 ? formatElapsed(ms) : null,
+		turn.output_tokens ? `${formatTokens(turn.output_tokens)} out` : null,
+		turn.cost_usd ? formatCost(turn.cost_usd) : null,
+	].filter((c): c is string => c !== null);
+	if (chips.length === 0) return null;
+	return (
+		<div className="mt-1 flex flex-wrap gap-1" aria-label="Turn details">
+			{chips.map((c) => (
+				<span key={c} className={CHIP}>
+					{c}
+				</span>
+			))}
+		</div>
+	);
+}
+
 function GapLine({ ms }: { ms: number }) {
 	return (
 		<div className="my-3 flex items-center gap-3 text-[11px] text-muted-foreground">
@@ -386,6 +416,7 @@ function ToolRun({ itemKey, events }: { itemKey: string; events: SessionEvent[] 
 		.map(([name, n]) => (n > 1 ? `${name} ×${n}` : name))
 		.join(", ");
 	const errors = events.filter((e) => e.status === "error").length;
+	const parallel = maxParallel(events);
 	return (
 		<div className="rounded-md border border-dashed">
 			<button
@@ -402,6 +433,11 @@ function ToolRun({ itemKey, events }: { itemKey: string; events: SessionEvent[] 
 				<Wrench aria-hidden className="h-3 w-3 text-muted-foreground" />
 				<span className="font-medium">{events.length} tool calls</span>
 				<span className="min-w-0 flex-1 truncate text-muted-foreground">{summary}</span>
+				{parallel > 1 && (
+					<span className={CHIP} title={`Up to ${parallel} calls ran at the same time`}>
+						{parallel} parallel
+					</span>
+				)}
 				{errors > 0 && (
 					<span
 						className="inline-flex items-center gap-1 font-medium"
@@ -492,6 +528,7 @@ function Items({ items }: { items: ChatItem[] }) {
 						return (
 							<Anchor key={item.key} spanId={item.event.span_id} className="px-1">
 								<LongText text={item.event.text ?? ""} markdown />
+								<ReplyMeta turn={item.turn} />
 							</Anchor>
 						);
 					case "tools":
@@ -628,6 +665,9 @@ export function ChatView({ traceId, events }: { traceId: string; events: Session
 		};
 	}, [current, searchHit]);
 
+	const bottomRef = useRef<HTMLDivElement>(null);
+	const topRef = useRef<HTMLDivElement>(null);
+
 	function step(delta: number) {
 		if (matches.length === 0) return;
 		setIndex((i) => (i + delta + matches.length) % matches.length);
@@ -691,6 +731,7 @@ export function ChatView({ traceId, events }: { traceId: string; events: Session
 			</div>
 			<ChatMinimap exchanges={exchanges} onJump={jumpTo} />
 			</div>
+			<div ref={topRef} />
 			<div className="mx-auto max-w-4xl">
 				{exchanges.length === 0 ? (
 					<p className="text-sm text-muted-foreground">Nothing recorded for this session yet.</p>
@@ -698,6 +739,31 @@ export function ChatView({ traceId, events }: { traceId: string; events: Session
 					exchanges.map((ex) => <ExchangeBlock key={ex.key} exchange={ex} />)
 				)}
 			</div>
+			<div ref={bottomRef} />
+			{exchanges.length > 1 && (
+				<div className="pointer-events-none sticky bottom-4 flex justify-end">
+					<div className="pointer-events-auto flex flex-col overflow-hidden rounded-md border bg-popover shadow-sm">
+						<button
+							type="button"
+							aria-label="Scroll to the first prompt"
+							title="First prompt"
+							onClick={() => topRef.current?.scrollIntoView({ block: "start" })}
+							className="p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+						>
+							<ChevronsUp className="h-4 w-4" />
+						</button>
+						<button
+							type="button"
+							aria-label="Scroll to the latest reply"
+							title="Latest"
+							onClick={() => bottomRef.current?.scrollIntoView({ block: "end" })}
+							className="border-t p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+						>
+							<ChevronsDown className="h-4 w-4" />
+						</button>
+					</div>
+				</div>
+			)}
 				</OpenContext.Provider>
 			</QueryContext.Provider>
 		</ActionsContext.Provider>

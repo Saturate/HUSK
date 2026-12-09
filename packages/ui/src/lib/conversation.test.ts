@@ -5,6 +5,7 @@ import {
 	buildConversation,
 	findMatches,
 	locateSpan,
+	maxParallel,
 	minimapMarks,
 } from "./conversation";
 
@@ -179,5 +180,30 @@ describe("minimapMarks", () => {
 			[2, "marker", "error"],
 			[3, "message", "reply"],
 		]);
+	});
+});
+
+describe("reply turns", () => {
+	test("a reply carries the turn that produced it", () => {
+		const [only] = buildConversation([
+			ev("prompt", "p"),
+			ev("turn", "t", { model: "claude-opus-5-5", output_tokens: 300 }),
+			ev("reply", "r", { parent_span_id: "t" }),
+		]);
+		const reply = only?.items.find((i) => i.type === "reply");
+		expect(reply?.type === "reply" ? reply.turn?.span_id : null).toBe("t");
+	});
+});
+
+describe("maxParallel", () => {
+	const at = (s: number, e: number, id: string) =>
+		ev("tool", id, {
+			started_at: new Date(Date.UTC(2026, 11, 1, 10, 0, s)).toISOString(),
+			ended_at: new Date(Date.UTC(2026, 11, 1, 10, 0, e)).toISOString(),
+		});
+	test("counts overlapping calls, back-to-back calls do not overlap", () => {
+		expect(maxParallel([at(0, 5, "a"), at(1, 4, "b"), at(2, 3, "c")])).toBe(3);
+		expect(maxParallel([at(0, 2, "a"), at(2, 4, "b")])).toBe(1);
+		expect(maxParallel([])).toBe(0);
 	});
 });

@@ -15,7 +15,7 @@ export interface Stats {
 }
 
 export type ChatItem =
-	| { type: "reply"; key: string; event: SessionEvent }
+	| { type: "reply"; key: string; event: SessionEvent; turn: SessionEvent | null }
 	| { type: "tools"; key: string; events: SessionEvent[] }
 	| { type: "subagent"; key: string; event: SessionEvent; children: ChatItem[]; stats: Stats }
 	| { type: "compaction"; key: string; event: SessionEvent }
@@ -129,6 +129,7 @@ function buildItems(
 	const items: ChatItem[] = [];
 	let lastEnd = lastEndAtStart;
 	let pendingGap = 0;
+	const turns = new Map(list.filter((e) => e.kind === "turn").map((e) => [e.span_id, e]));
 
 	for (const e of list) {
 		const start = eventStart(e);
@@ -145,7 +146,12 @@ function buildItems(
 			if (last?.type === "tools") last.events.push(e);
 			else items.push({ type: "tools", key: e.span_id, events: [e] });
 		} else if (e.kind === "reply") {
-			items.push({ type: "reply", key: e.span_id, event: e });
+			items.push({
+				type: "reply",
+				key: e.span_id,
+				event: e,
+				turn: (e.parent_span_id && turns.get(e.parent_span_id)) || null,
+			});
 		} else if (e.kind === "compaction") {
 			items.push({ type: "compaction", key: e.span_id, event: e });
 		} else if (e.kind === "subagent") {
@@ -302,4 +308,23 @@ export function minimapMarks(exchanges: Exchange[]): { marks: MinimapMark[]; slo
 		}
 	}
 	return { marks, slots: index };
+}
+
+/** Most tool calls running at the same moment within a run; 1 means they ran one after another. */
+export function maxParallel(events: SessionEvent[]): number {
+	const edges = events.flatMap((e) => {
+		const start = eventStart(e);
+		return [
+			{ t: start, d: 1 },
+			{ t: Math.max(start, eventEnd(e)), d: -1 },
+		];
+	});
+	edges.sort((a, b) => a.t - b.t || a.d - b.d);
+	let running = 0;
+	let peak = 0;
+	for (const edge of edges) {
+		running += edge.d;
+		peak = Math.max(peak, running);
+	}
+	return peak;
 }
