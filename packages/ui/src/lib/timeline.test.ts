@@ -119,7 +119,14 @@ describe("summarizeRange", () => {
 			ev("turn", "t2", 30, { cost_usd: 0.25 }),
 		]);
 		const early = summarizeRange(model, T0 + 10_000, T0);
-		expect(early).toEqual({ prompts: 1, turns: 1, tools: 1, failed: 1, subagents: 0, costUsd: 0.5 });
+		expect(early).toEqual({
+			prompts: 1,
+			turns: 1,
+			tools: 1,
+			failed: 1,
+			subagents: 0,
+			costUsd: 0.5,
+		});
 		expect(summarizeRange(model, T0 + 20_000, T0 + 40_000).turns).toBe(1);
 	});
 });

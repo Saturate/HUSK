@@ -283,7 +283,8 @@ export function minimapMarks(exchanges: Exchange[]): { marks: MinimapMark[]; slo
 	const marks: MinimapMark[] = [];
 	let index = 0;
 	for (const ex of exchanges) {
-		if (ex.prompt) marks.push({ index: index++, lane: "message", kind: "prompt", event: ex.prompt });
+		if (ex.prompt)
+			marks.push({ index: index++, lane: "message", kind: "prompt", event: ex.prompt });
 		for (const item of ex.items) {
 			switch (item.type) {
 				case "reply":
@@ -293,7 +294,8 @@ export function minimapMarks(exchanges: Exchange[]): { marks: MinimapMark[]; slo
 					for (const e of item.events) {
 						const at = index++;
 						marks.push({ index: at, lane: "tool", kind: toolCategory(e.tool_name), event: e });
-						if (e.status === "error") marks.push({ index: at, lane: "marker", kind: "error", event: e });
+						if (e.status === "error")
+							marks.push({ index: at, lane: "marker", kind: "error", event: e });
 					}
 					break;
 				case "subagent":

@@ -17,10 +17,18 @@ const CONTEXT_WARN = 0.8;
 const UNKNOWN_AGENT = "#8a8a86";
 
 const LANES: Record<LiveState, { label: string; hint: string; color: string }> = {
-	needs_you: { label: "Needs you", hint: "Finished a turn or asked for permission", color: "#e69f00" },
+	needs_you: {
+		label: "Needs you",
+		hint: "Finished a turn or asked for permission",
+		color: "#e69f00",
+	},
 	working: { label: "Working", hint: "Activity in the last 2 minutes", color: "#009e73" },
 	idle: { label: "Parked", hint: "Quiet for 2 to 30 minutes", color: "#56b4e9" },
-	done: { label: "Ended · 24h", hint: "Ended in the last 24 hours", color: "var(--muted-foreground)" },
+	done: {
+		label: "Ended · 24h",
+		hint: "Ended in the last 24 hours",
+		color: "var(--muted-foreground)",
+	},
 };
 
 function useClock(): number {
@@ -81,7 +89,11 @@ function ContextGauge({ session }: { session: LiveSession }) {
 function Meta({ session: s, agentColor }: { session: LiveSession; agentColor: string }) {
 	return (
 		<div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-			<span aria-hidden className="h-2 w-2 shrink-0 rounded-full" style={{ background: agentColor }} />
+			<span
+				aria-hidden
+				className="h-2 w-2 shrink-0 rounded-full"
+				style={{ background: agentColor }}
+			/>
 			<span className="shrink-0">{s.agent_type ? agentLabel(s.agent_type) : "Unknown"}</span>
 			<span className="min-w-0 truncate">· {s.project ?? "no project"}</span>
 		</div>
@@ -178,7 +190,11 @@ function QuietRow({ session: s, agentColor }: { session: LiveSession; agentColor
 	const when = s.state === "done" ? (s.ended_at ?? s.last_activity_at) : s.last_activity_at;
 	return (
 		<li className="relative flex items-center gap-3 px-3 py-2 text-sm hover:bg-muted/50">
-			<span aria-hidden className="h-2 w-2 shrink-0 rounded-full" style={{ background: agentColor }} />
+			<span
+				aria-hidden
+				className="h-2 w-2 shrink-0 rounded-full"
+				style={{ background: agentColor }}
+			/>
 			<span className="w-40 shrink-0 truncate text-xs text-muted-foreground">
 				{s.project ?? "no project"}
 			</span>
@@ -186,7 +202,10 @@ function QuietRow({ session: s, agentColor }: { session: LiveSession; agentColor
 				<SessionLink session={s} />
 			</span>
 			{s.error_count > 0 && (
-				<span className="inline-flex shrink-0 items-center gap-1 text-xs" style={{ color: STATUS.critical }}>
+				<span
+					className="inline-flex shrink-0 items-center gap-1 text-xs"
+					style={{ color: STATUS.critical }}
+				>
 					<TriangleAlert aria-hidden className="h-3 w-3" />
 					<span className="font-mono tabular-nums">{s.error_count}</span>
 					<span className="sr-only">failed tool calls</span>

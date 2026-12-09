@@ -188,7 +188,11 @@ export function TraceDetailPage() {
 					title={railOpen ? "Hide session list" : "Show session list"}
 					className="mb-1 hidden rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground md:inline-flex"
 				>
-					{railOpen ? <PanelLeftClose className="h-4 w-4" /> : <PanelLeftOpen className="h-4 w-4" />}
+					{railOpen ? (
+						<PanelLeftClose className="h-4 w-4" />
+					) : (
+						<PanelLeftOpen className="h-4 w-4" />
+					)}
 				</button>
 				<DetailBody key={traceId} traceId={traceId} />
 			</div>

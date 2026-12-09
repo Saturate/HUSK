@@ -5,17 +5,17 @@ import { useElementWidth } from "../../components/charts/shared";
 import { IDLE_GAP_MS } from "../../lib/conversation";
 import { formatCost, formatTokens } from "../../lib/format";
 import { formatElapsed } from "../../lib/sessions";
-import { TOOL_CATEGORY_COLORS } from "../../lib/tool-category";
 import {
 	type Bar,
 	LANES,
 	type Lane,
-	type TimelineModel,
 	type RangeSummary,
+	type TimelineModel,
 	compressedAxis,
 	summarizeRange,
 	timelineModel,
 } from "../../lib/timeline";
+import { TOOL_CATEGORY_COLORS } from "../../lib/tool-category";
 import { cn } from "../../lib/utils";
 import { STATUS, seriesColors, useColorMode } from "../../lib/viz/palette";
 
@@ -435,9 +435,7 @@ function MeasureStrip({
 				<div className="font-mono text-xl font-medium tabular-nums leading-tight">
 					{formatCost(s.costUsd)}
 				</div>
-				<div className="text-[11px] text-muted-foreground">
-					{formatElapsed(hi - lo)} wall clock
-				</div>
+				<div className="text-[11px] text-muted-foreground">{formatElapsed(hi - lo)} wall clock</div>
 			</div>
 			<button
 				type="button"
@@ -492,7 +490,9 @@ function HoverStrip({
 					{e.tool_name ?? e.name}
 					{e.status === "error" && <span style={{ color: STATUS.critical }}> · failed</span>}
 					{detail && (
-						<span className="ml-2 font-mono text-xs font-normal text-muted-foreground">{detail}</span>
+						<span className="ml-2 font-mono text-xs font-normal text-muted-foreground">
+							{detail}
+						</span>
 					)}
 				</div>
 				<div className="truncate text-xs text-muted-foreground">

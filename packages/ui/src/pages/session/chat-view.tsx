@@ -40,8 +40,8 @@ import {
 import { formatCost, formatTokens } from "../../lib/format";
 import { type Inline, parseMarkdown } from "../../lib/markdown";
 import { formatElapsed } from "../../lib/sessions";
-import { cn } from "../../lib/utils";
 import { TOOL_CATEGORY_COLORS, toolCategory } from "../../lib/tool-category";
+import { cn } from "../../lib/utils";
 import { STATUS, useColorMode } from "../../lib/viz/palette";
 import { ChatMinimap } from "./chat-minimap";
 import { SpanBody } from "./span-body";
@@ -74,7 +74,13 @@ function useIsOpen(key: string): [boolean, () => void] {
 	return [open.has(key) || forced.includes(key), () => toggle(key)];
 }
 
-const CURRENT_MATCH = ["rounded-md", "ring-2", "ring-yellow-400/80", "ring-offset-2", "ring-offset-background"];
+const CURRENT_MATCH = [
+	"rounded-md",
+	"ring-2",
+	"ring-yellow-400/80",
+	"ring-offset-2",
+	"ring-offset-background",
+];
 
 function time(ms: number): string {
 	return new Date(ms).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
@@ -616,10 +622,7 @@ export function ChatView({ traceId, events }: { traceId: string; events: Session
 		[setParams],
 	);
 	const jumpId = params.get("span");
-	const jump = useMemo(
-		() => (jumpId ? locateSpan(exchanges, jumpId) : null),
-		[exchanges, jumpId],
-	);
+	const jump = useMemo(() => (jumpId ? locateSpan(exchanges, jumpId) : null), [exchanges, jumpId]);
 	const current = searchHit ?? jump;
 	const toggle = useCallback(
 		(key: string) =>
@@ -677,93 +680,95 @@ export function ChatView({ traceId, events }: { traceId: string; events: Session
 		<ActionsContext.Provider value={actions}>
 			<QueryContext.Provider value={deferredQuery}>
 				<OpenContext.Provider value={openState}>
-			<div className="sticky top-0 z-10 -mx-1 mb-4 bg-background/95 px-1 pt-2 backdrop-blur">
-			<div className="mb-2 flex items-center gap-2">
-				<div className="relative w-full max-w-sm">
-					<Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-					<Input
-						ref={inputRef}
-						type="search"
-						value={query}
-						onChange={(e) => {
-							setQuery(e.target.value);
-							setIndex(0);
-						}}
-						onKeyDown={(e) => {
-							if (e.key === "Enter") {
-								e.preventDefault();
-								step(e.shiftKey ? -1 : 1);
-							}
-						}}
-						placeholder="Find in session (⌘F)"
-						aria-label="Find in session"
-						className="pl-8"
-					/>
-				</div>
-				{query.trim() && (
-					<>
-						<span className="text-xs tabular-nums text-muted-foreground" aria-live="polite">
-							{matches.length === 0
-								? "No matches"
-								: `${(index % matches.length) + 1} of ${matches.length}`}
-						</span>
-						<button
-							type="button"
-							aria-label="Previous match"
-							onClick={() => step(-1)}
-							className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-						>
-							<ChevronUp className="h-4 w-4" />
-						</button>
-						<button
-							type="button"
-							aria-label="Next match"
-							onClick={() => step(1)}
-							className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-						>
-							<ChevronDown className="h-4 w-4" />
-						</button>
-					</>
-				)}
-				<span className="ml-auto text-xs text-muted-foreground">
-					{exchanges.filter((e) => e.prompt).length} prompts
-				</span>
-			</div>
-			<ChatMinimap exchanges={exchanges} onJump={jumpTo} />
-			</div>
-			<div ref={topRef} />
-			<div className="mx-auto max-w-4xl">
-				{exchanges.length === 0 ? (
-					<p className="text-sm text-muted-foreground">Nothing recorded for this session yet.</p>
-				) : (
-					exchanges.map((ex) => <ExchangeBlock key={ex.key} exchange={ex} />)
-				)}
-			</div>
-			<div ref={bottomRef} />
-			{exchanges.length > 1 && (
-				<div className="pointer-events-none sticky bottom-4 flex justify-end">
-					<div className="pointer-events-auto flex flex-col overflow-hidden rounded-md border bg-popover shadow-sm">
-						<button
-							type="button"
-							aria-label="Scroll to the first prompt"
-							title="First prompt"
-							onClick={() => topRef.current?.scrollIntoView({ block: "start" })}
-							className="p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-						>
-							<ChevronsUp className="h-4 w-4" />
-						</button>
-						<button
-							type="button"
-							aria-label="Scroll to the latest reply"
-							title="Latest"
-							onClick={() => bottomRef.current?.scrollIntoView({ block: "end" })}
-							className="border-t p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-						>
-							<ChevronsDown className="h-4 w-4" />
-						</button>
+					<div className="sticky top-0 z-10 -mx-1 mb-4 bg-background/95 px-1 pt-2 backdrop-blur">
+						<div className="mb-2 flex items-center gap-2">
+							<div className="relative w-full max-w-sm">
+								<Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+								<Input
+									ref={inputRef}
+									type="search"
+									value={query}
+									onChange={(e) => {
+										setQuery(e.target.value);
+										setIndex(0);
+									}}
+									onKeyDown={(e) => {
+										if (e.key === "Enter") {
+											e.preventDefault();
+											step(e.shiftKey ? -1 : 1);
+										}
+									}}
+									placeholder="Find in session (⌘F)"
+									aria-label="Find in session"
+									className="pl-8"
+								/>
+							</div>
+							{query.trim() && (
+								<>
+									<span className="text-xs tabular-nums text-muted-foreground" aria-live="polite">
+										{matches.length === 0
+											? "No matches"
+											: `${(index % matches.length) + 1} of ${matches.length}`}
+									</span>
+									<button
+										type="button"
+										aria-label="Previous match"
+										onClick={() => step(-1)}
+										className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+									>
+										<ChevronUp className="h-4 w-4" />
+									</button>
+									<button
+										type="button"
+										aria-label="Next match"
+										onClick={() => step(1)}
+										className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+									>
+										<ChevronDown className="h-4 w-4" />
+									</button>
+								</>
+							)}
+							<span className="ml-auto text-xs text-muted-foreground">
+								{exchanges.filter((e) => e.prompt).length} prompts
+							</span>
+						</div>
+						<ChatMinimap exchanges={exchanges} onJump={jumpTo} />
 					</div>
-				</div>
-			)}
+					<div ref={topRef} />
+					<div className="mx-auto max-w-4xl">
+						{exchanges.length === 0 ? (
+							<p className="text-sm text-muted-foreground">
+								Nothing recorded for this session yet.
+							</p>
+						) : (
+							exchanges.map((ex) => <ExchangeBlock key={ex.key} exchange={ex} />)
+						)}
+					</div>
+					<div ref={bottomRef} />
+					{exchanges.length > 1 && (
+						<div className="pointer-events-none sticky bottom-4 flex justify-end">
+							<div className="pointer-events-auto flex flex-col overflow-hidden rounded-md border bg-popover shadow-sm">
+								<button
+									type="button"
+									aria-label="Scroll to the first prompt"
+									title="First prompt"
+									onClick={() => topRef.current?.scrollIntoView({ block: "start" })}
+									className="p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+								>
+									<ChevronsUp className="h-4 w-4" />
+								</button>
+								<button
+									type="button"
+									aria-label="Scroll to the latest reply"
+									title="Latest"
+									onClick={() => bottomRef.current?.scrollIntoView({ block: "end" })}
+									className="border-t p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+								>
+									<ChevronsDown className="h-4 w-4" />
+								</button>
+							</div>
+						</div>
+					)}
 				</OpenContext.Provider>
 			</QueryContext.Provider>
 		</ActionsContext.Provider>
