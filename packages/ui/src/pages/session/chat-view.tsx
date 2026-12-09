@@ -12,7 +12,10 @@ import {
 import {
 	type ReactNode,
 	createContext,
+	memo,
+	useCallback,
 	useContext,
+	useDeferredValue,
 	useEffect,
 	useMemo,
 	useRef,
@@ -23,7 +26,6 @@ import {
 	type ChatItem,
 	type Exchange,
 	IDLE_GAP_MS,
-	type Match,
 	type Stats,
 	buildConversation,
 	eventEnd,
@@ -39,34 +41,40 @@ import { SpanBody } from "./span-body";
 
 const LONG_TEXT = 1200;
 
-interface ChatState {
+interface ChatActions {
 	traceId: string;
-	query: string;
-	current: Match | null;
-	open: Set<string>;
 	toggle: (key: string) => void;
 }
 
-const ChatContext = createContext<ChatState | null>(null);
+interface OpenState {
+	open: Set<string>;
+	forced: string[];
+}
 
-function useChat(): ChatState {
-	const value = useContext(ChatContext);
-	if (!value) throw new Error("ChatContext missing");
+const ActionsContext = createContext<ChatActions | null>(null);
+const QueryContext = createContext("");
+const OpenContext = createContext<OpenState>({ open: new Set(), forced: [] });
+
+function useActions(): ChatActions {
+	const value = useContext(ActionsContext);
+	if (!value) throw new Error("ChatView context missing");
 	return value;
 }
 
 function useIsOpen(key: string): [boolean, () => void] {
-	const { open, current, toggle } = useChat();
-	return [open.has(key) || (current?.containers.includes(key) ?? false), () => toggle(key)];
+	const { open, forced } = useContext(OpenContext);
+	const { toggle } = useActions();
+	return [open.has(key) || forced.includes(key), () => toggle(key)];
 }
+
+const CURRENT_MATCH = ["rounded-md", "ring-2", "ring-yellow-400/80", "ring-offset-2", "ring-offset-background"];
 
 function time(ms: number): string {
 	return new Date(ms).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 }
 
 function Highlight({ text }: { text: string }) {
-	const { query } = useChat();
-	const needle = query.trim().toLowerCase();
+	const needle = useContext(QueryContext).trim().toLowerCase();
 	if (!needle) return <>{text}</>;
 	const parts: ReactNode[] = [];
 	const lower = text.toLowerCase();
@@ -225,16 +233,8 @@ function Anchor({
 	children,
 	className,
 }: { spanId: string; children: ReactNode; className?: string }) {
-	const { current } = useChat();
-	const isCurrent = current?.spanId === spanId;
 	return (
-		<div
-			data-span-id={spanId}
-			className={cn(
-				className,
-				isCurrent && "rounded-md ring-2 ring-yellow-400/80 ring-offset-2 ring-offset-background",
-			)}
-		>
+		<div data-span-id={spanId} className={className}>
 			{children}
 		</div>
 	);
@@ -250,7 +250,7 @@ function LongText({
 	markdown?: boolean;
 }) {
 	const [expanded, setExpanded] = useState(false);
-	const { query } = useChat();
+	const query = useContext(QueryContext);
 	const long = text.length > LONG_TEXT;
 	const shown = long && !expanded && !query ? `${text.slice(0, LONG_TEXT)}…` : text;
 	return (
@@ -314,7 +314,7 @@ function GapLine({ ms }: { ms: number }) {
 }
 
 function ToolRow({ event }: { event: SessionEvent }) {
-	const { traceId } = useChat();
+	const { traceId } = useActions();
 	const [open, setOpen] = useState(false);
 	const error = event.status === "error";
 	const duration =
@@ -530,7 +530,7 @@ function PromptBubble({ prompt }: { prompt: SessionEvent }) {
 	);
 }
 
-function ExchangeBlock({ exchange }: { exchange: Exchange }) {
+const ExchangeBlock = memo(function ExchangeBlock({ exchange }: { exchange: Exchange }) {
 	return (
 		<section
 			className="pb-6"
@@ -546,7 +546,7 @@ function ExchangeBlock({ exchange }: { exchange: Exchange }) {
 			)}
 		</section>
 	);
-}
+});
 
 export function ChatView({ traceId, events }: { traceId: string; events: SessionEvent[] }) {
 	const exchanges = useMemo(() => buildConversation(events), [events]);
@@ -554,8 +554,22 @@ export function ChatView({ traceId, events }: { traceId: string; events: Session
 	const [index, setIndex] = useState(0);
 	const [open, setOpen] = useState<Set<string>>(new Set());
 	const inputRef = useRef<HTMLInputElement>(null);
-	const matches = useMemo(() => findMatches(exchanges, query), [exchanges, query]);
+	const deferredQuery = useDeferredValue(query);
+	const matches = useMemo(() => findMatches(exchanges, deferredQuery), [exchanges, deferredQuery]);
 	const current = matches.length > 0 ? (matches[index % matches.length] ?? null) : null;
+	const toggle = useCallback(
+		(key: string) =>
+			setOpen((prev) => {
+				const next = new Set(prev);
+				if (next.has(key)) next.delete(key);
+				else next.add(key);
+				return next;
+			}),
+		[],
+	);
+	const actions = useMemo(() => ({ traceId, toggle }), [traceId, toggle]);
+	const forced = current?.containers;
+	const openState = useMemo(() => ({ open, forced: forced ?? [] }), [open, forced]);
 
 	useEffect(() => {
 		function onKey(e: KeyboardEvent) {
@@ -571,27 +585,17 @@ export function ChatView({ traceId, events }: { traceId: string; events: Session
 
 	useEffect(() => {
 		if (!current) return;
+		let marked: Element | null = null;
 		const id = requestAnimationFrame(() => {
-			document
-				.querySelector(`[data-span-id="${CSS.escape(current.spanId)}"]`)
-				?.scrollIntoView({ block: "center", behavior: "smooth" });
+			marked = document.querySelector(`[data-span-id="${CSS.escape(current.spanId)}"]`);
+			marked?.classList.add(...CURRENT_MATCH);
+			marked?.scrollIntoView({ block: "center", behavior: "smooth" });
 		});
-		return () => cancelAnimationFrame(id);
+		return () => {
+			cancelAnimationFrame(id);
+			marked?.classList.remove(...CURRENT_MATCH);
+		};
 	}, [current]);
-
-	const state: ChatState = {
-		traceId,
-		query,
-		current,
-		open,
-		toggle: (key) =>
-			setOpen((prev) => {
-				const next = new Set(prev);
-				if (next.has(key)) next.delete(key);
-				else next.add(key);
-				return next;
-			}),
-	};
 
 	function step(delta: number) {
 		if (matches.length === 0) return;
@@ -599,7 +603,9 @@ export function ChatView({ traceId, events }: { traceId: string; events: Session
 	}
 
 	return (
-		<ChatContext.Provider value={state}>
+		<ActionsContext.Provider value={actions}>
+			<QueryContext.Provider value={deferredQuery}>
+				<OpenContext.Provider value={openState}>
 			<div className="sticky top-0 z-10 -mx-1 mb-4 flex items-center gap-2 bg-background/95 px-1 py-2 backdrop-blur">
 				<div className="relative w-full max-w-sm">
 					<Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
@@ -658,6 +664,8 @@ export function ChatView({ traceId, events }: { traceId: string; events: Session
 					exchanges.map((ex) => <ExchangeBlock key={ex.key} exchange={ex} />)
 				)}
 			</div>
-		</ChatContext.Provider>
+				</OpenContext.Provider>
+			</QueryContext.Provider>
+		</ActionsContext.Provider>
 	);
 }

@@ -57,18 +57,36 @@ export function FlameView({ traceId, events }: { traceId: string; events: Sessio
 	const span = Math.max(1, view.to - view.from);
 	const toMainX = (t: number) => ((axis.toX(t) - view.from) / span) * width;
 
+	const barX = useMemo(() => {
+		const xs = new Float64Array(layout.bars.length * 2);
+		layout.bars.forEach((b, i) => {
+			xs[i * 2] = axis.toX(b.time.start);
+			xs[i * 2 + 1] = axis.toX(b.time.end);
+		});
+		return xs;
+	}, [layout, axis]);
+	const barColor = useMemo(() => layout.bars.map((b) => colorOf(b.event)), [layout, colorOf]);
+
+	const miniBars = useMemo(() => {
+		const canvas = document.createElement("canvas");
+		const ctx = prepareCanvas(canvas, width, MINIMAP_H);
+		if (!ctx) return null;
+		const miniRow = (MINIMAP_H - 4) / Math.max(1, layout.rowCount);
+		layout.bars.forEach((b, i) => {
+			const x0 = (barX[i * 2] ?? 0) * scale;
+			const w = Math.max(1, (barX[i * 2 + 1] ?? 0) * scale - x0);
+			ctx.fillStyle = barColor[i] ?? "";
+			ctx.fillRect(x0, 2 + b.row * miniRow, w, Math.max(1, miniRow - 0.5));
+		});
+		return canvas;
+	}, [layout, barX, barColor, scale, width]);
+
 	useEffect(() => {
 		const ctx = prepareCanvas(miniRef.current, width, MINIMAP_H);
 		if (!ctx) return;
 		const border = themeColor("--border", "#444");
 		const fg = themeColor("--foreground", "#eee");
-		const miniRow = (MINIMAP_H - 4) / Math.max(1, layout.rowCount);
-		for (const b of layout.bars) {
-			const x0 = axis.toX(b.time.start) * scale;
-			const w = Math.max(1, axis.toX(b.time.end) * scale - x0);
-			ctx.fillStyle = colorOf(b.event);
-			ctx.fillRect(x0, 2 + b.row * miniRow, w, Math.max(1, miniRow - 0.5));
-		}
+		if (miniBars) ctx.drawImage(miniBars, 0, 0, width, MINIMAP_H);
 		const wx0 = view.from * scale;
 		const wx1 = view.to * scale;
 		ctx.fillStyle = border;
@@ -78,7 +96,7 @@ export function FlameView({ traceId, events }: { traceId: string; events: Sessio
 		ctx.globalAlpha = 1;
 		ctx.strokeStyle = fg;
 		ctx.strokeRect(wx0 + 0.5, 0.5, Math.max(2, wx1 - wx0) - 1, MINIMAP_H - 1);
-	}, [layout, axis, scale, width, view, colorOf]);
+	}, [miniBars, scale, width, view]);
 
 	useEffect(() => {
 		const ctx = prepareCanvas(mainRef.current, width, mainH);
@@ -99,13 +117,14 @@ export function FlameView({ traceId, events }: { traceId: string; events: Sessio
 			);
 		}
 		ctx.textAlign = "left";
-		for (const b of layout.bars) {
-			const x0 = toMainX(b.time.start);
-			const x1 = toMainX(b.time.end);
-			if (x1 < 0 || x0 > width) continue;
+		const k = width / span;
+		layout.bars.forEach((b, i) => {
+			const x0 = ((barX[i * 2] ?? 0) - view.from) * k;
+			const x1 = ((barX[i * 2 + 1] ?? 0) - view.from) * k;
+			if (x1 < 0 || x0 > width) return;
 			const y = AXIS_H + b.row * rowH;
 			const w = Math.max(1, x1 - x0);
-			ctx.fillStyle = colorOf(b.event);
+			ctx.fillStyle = barColor[i] ?? "";
 			ctx.globalAlpha = hover && hover.bar !== b ? 0.7 : b.time.estimated ? 0.8 : 1;
 			ctx.fillRect(x0, y + 0.5, w, rowH - 1);
 			ctx.globalAlpha = 1;
@@ -118,7 +137,7 @@ export function FlameView({ traceId, events }: { traceId: string; events: Sessio
 					y + rowH / 2,
 				);
 			}
-		}
+		});
 	});
 
 	function barAt(x: number, y: number): FlameBar | null {
