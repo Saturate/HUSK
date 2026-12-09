@@ -614,7 +614,105 @@ const BRUTALIST_DARK: Record<string, string> = {
 	"shadow-2xl": "4px 4px 0px 0px hsl(45 100% 80% / 2.50)",
 };
 
+const SCOPE_FONTS: Record<string, string> = {
+	"font-sans":
+		"-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', system-ui, Roboto, 'Helvetica Neue', sans-serif",
+	"font-serif": "ui-serif, Georgia, Cambria, 'Times New Roman', serif",
+	"font-mono": "ui-monospace, 'SF Mono', SFMono-Regular, 'JetBrains Mono', Menlo, Consolas, monospace",
+	radius: "0.5rem",
+	"shadow-color": "hsl(0 0% 0%)",
+	"shadow-opacity": "0.1",
+	"shadow-2xs": "0 1px 2px 0px hsl(0 0% 0% / 0.05)",
+	"shadow-xs": "0 1px 2px 0px hsl(0 0% 0% / 0.05)",
+	"shadow-sm": "0 1px 3px 0px hsl(0 0% 0% / 0.10), 0 1px 2px -1px hsl(0 0% 0% / 0.10)",
+	shadow: "0 1px 3px 0px hsl(0 0% 0% / 0.10), 0 1px 2px -1px hsl(0 0% 0% / 0.10)",
+	"shadow-md": "0 2px 6px 0px hsl(0 0% 0% / 0.12)",
+	"shadow-lg": "0 4px 12px 0px hsl(0 0% 0% / 0.14)",
+	"shadow-xl": "0 8px 24px 0px hsl(0 0% 0% / 0.16)",
+	"shadow-2xl": "0 16px 40px 0px hsl(0 0% 0% / 0.25)",
+};
+
+const SCOPE_LIGHT: Record<string, string> = {
+	background: "#f7f7f5",
+	foreground: "#1d1d1f",
+	card: "#ffffff",
+	"card-foreground": "#1d1d1f",
+	popover: "#ffffff",
+	"popover-foreground": "#1d1d1f",
+	primary: "#0a6fd6",
+	"primary-foreground": "#ffffff",
+	secondary: "#ececea",
+	"secondary-foreground": "#1d1d1f",
+	muted: "#efefec",
+	"muted-foreground": "#6b6b70",
+	accent: "#e8e8e5",
+	"accent-foreground": "#1d1d1f",
+	destructive: "#d14343",
+	"destructive-foreground": "#ffffff",
+	border: "#e2e2de",
+	input: "#d8d8d4",
+	ring: "#0a6fd6",
+	"chart-1": "#0072b2",
+	"chart-2": "#e69f00",
+	"chart-3": "#009e73",
+	"chart-4": "#d55e00",
+	"chart-5": "#cc79a7",
+	sidebar: "#efefec",
+	"sidebar-foreground": "#3a3a3e",
+	"sidebar-primary": "#0a6fd6",
+	"sidebar-primary-foreground": "#ffffff",
+	"sidebar-accent": "#e2e2de",
+	"sidebar-accent-foreground": "#1d1d1f",
+	"sidebar-border": "#e2e2de",
+	"sidebar-ring": "#0a6fd6",
+	...SCOPE_FONTS,
+};
+
+const SCOPE_DARK: Record<string, string> = {
+	background: "#1c1c1e",
+	foreground: "#e8e8ea",
+	card: "#242426",
+	"card-foreground": "#e8e8ea",
+	popover: "#2a2a2d",
+	"popover-foreground": "#e8e8ea",
+	primary: "#3d9bff",
+	"primary-foreground": "#0b0b0c",
+	secondary: "#2c2c2f",
+	"secondary-foreground": "#e8e8ea",
+	muted: "#262628",
+	"muted-foreground": "#98989f",
+	accent: "#2e2e31",
+	"accent-foreground": "#f2f2f4",
+	destructive: "#ff6b5e",
+	"destructive-foreground": "#0b0b0c",
+	border: "#323235",
+	input: "#3a3a3e",
+	ring: "#3d9bff",
+	"chart-1": "#56b4e9",
+	"chart-2": "#e69f00",
+	"chart-3": "#009e73",
+	"chart-4": "#d55e00",
+	"chart-5": "#cc79a7",
+	sidebar: "#171718",
+	"sidebar-foreground": "#b4b4ba",
+	"sidebar-primary": "#3d9bff",
+	"sidebar-primary-foreground": "#0b0b0c",
+	"sidebar-accent": "#2a2a2d",
+	"sidebar-accent-foreground": "#f2f2f4",
+	"sidebar-border": "#2a2a2d",
+	"sidebar-ring": "#3d9bff",
+	...SCOPE_FONTS,
+};
+
 export const themes: ThemeDefinition[] = [
+	{
+		id: "scope",
+		name: "Scope",
+		description: "Neutral greys, system font, monospace numbers",
+		googleFonts: [],
+		light: SCOPE_LIGHT,
+		dark: SCOPE_DARK,
+	},
 	{
 		id: "vintage",
 		name: "Vintage",
@@ -673,7 +771,7 @@ export const themes: ThemeDefinition[] = [
 	},
 ];
 
-export const DEFAULT_THEME = "doom";
+export const DEFAULT_THEME = "scope";
 
 export function getTheme(id: string): ThemeDefinition {
 	const fallback =
