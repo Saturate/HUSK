@@ -1,6 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import type { SessionEvent } from "@husk/contracts";
-import { type ChatItem, buildConversation, findMatches, locateSpan } from "./conversation";
+import {
+	type ChatItem,
+	buildConversation,
+	findMatches,
+	locateSpan,
+	minimapMarks,
+} from "./conversation";
 
 let clock = Date.parse("2026-12-01T10:00:00Z");
 
@@ -151,5 +157,27 @@ describe("locateSpan", () => {
 		expect(locateSpan(exchanges, "x")).toEqual({ spanId: "x", containers: ["x"] });
 		expect(locateSpan(exchanges, "t")).toEqual({ spanId: "x", containers: ["x"] });
 		expect(locateSpan(exchanges, "missing")).toBeNull();
+	});
+});
+
+describe("minimapMarks", () => {
+	test("one slot per row in reading order, failed tools also get an error marker", () => {
+		clock = Date.parse("2026-12-01T10:00:00Z");
+		const exchanges = buildConversation([
+			ev("prompt", "p", { text: "Go" }),
+			ev("turn", "t"),
+			ev("tool", "x", { parent_span_id: "t", tool_name: "Read" }),
+			ev("tool", "y", { parent_span_id: "t", tool_name: "Bash", status: "error" }),
+			ev("reply", "r", { parent_span_id: "t", text: "Done" }),
+		]);
+		const { marks, slots } = minimapMarks(exchanges);
+		expect(slots).toBe(4);
+		expect(marks.map((m) => [m.index, m.lane, m.kind])).toEqual([
+			[0, "message", "prompt"],
+			[1, "tool", "read"],
+			[2, "tool", "exec"],
+			[2, "marker", "error"],
+			[3, "message", "reply"],
+		]);
 	});
 });

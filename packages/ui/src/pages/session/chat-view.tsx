@@ -38,7 +38,9 @@ import { formatCost, formatTokens } from "../../lib/format";
 import { type Inline, parseMarkdown } from "../../lib/markdown";
 import { formatElapsed } from "../../lib/sessions";
 import { cn } from "../../lib/utils";
-import { STATUS } from "../../lib/viz/palette";
+import { TOOL_CATEGORY_COLORS, toolCategory } from "../../lib/tool-category";
+import { STATUS, useColorMode } from "../../lib/viz/palette";
+import { ChatMinimap } from "./chat-minimap";
 import { SpanBody } from "./span-body";
 
 const LONG_TEXT = 1200;
@@ -317,6 +319,7 @@ function GapLine({ ms }: { ms: number }) {
 
 function ToolRow({ event }: { event: SessionEvent }) {
 	const { traceId } = useActions();
+	const barColor = TOOL_CATEGORY_COLORS[useColorMode()][toolCategory(event.tool_name)];
 	const [open, setOpen] = useState(false);
 	const error = event.status === "error";
 	const duration =
@@ -328,6 +331,7 @@ function ToolRow({ event }: { event: SessionEvent }) {
 				onClick={() => setOpen(!open)}
 				aria-expanded={open}
 				className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-xs hover:bg-muted/50"
+				style={{ boxShadow: `inset 3px 0 0 ${barColor}` }}
 			>
 				{open ? (
 					<ChevronDown aria-hidden className="h-3 w-3 shrink-0 text-muted-foreground" />
@@ -559,7 +563,21 @@ export function ChatView({ traceId, events }: { traceId: string; events: Session
 	const deferredQuery = useDeferredValue(query);
 	const matches = useMemo(() => findMatches(exchanges, deferredQuery), [exchanges, deferredQuery]);
 	const searchHit = matches.length > 0 ? (matches[index % matches.length] ?? null) : null;
-	const [params] = useSearchParams();
+	const [params, setParams] = useSearchParams();
+	const jumpTo = useCallback(
+		(spanId: string) => {
+			setQuery("");
+			setParams(
+				(prev) => {
+					const next = new URLSearchParams(prev);
+					next.set("span", spanId);
+					return next;
+				},
+				{ replace: true },
+			);
+		},
+		[setParams],
+	);
 	const jumpId = params.get("span");
 	const jump = useMemo(
 		() => (jumpId ? locateSpan(exchanges, jumpId) : null),
@@ -619,7 +637,8 @@ export function ChatView({ traceId, events }: { traceId: string; events: Session
 		<ActionsContext.Provider value={actions}>
 			<QueryContext.Provider value={deferredQuery}>
 				<OpenContext.Provider value={openState}>
-			<div className="sticky top-0 z-10 -mx-1 mb-4 flex items-center gap-2 bg-background/95 px-1 py-2 backdrop-blur">
+			<div className="sticky top-0 z-10 -mx-1 mb-4 bg-background/95 px-1 pt-2 backdrop-blur">
+			<div className="mb-2 flex items-center gap-2">
 				<div className="relative w-full max-w-sm">
 					<Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
 					<Input
@@ -669,6 +688,8 @@ export function ChatView({ traceId, events }: { traceId: string; events: Session
 				<span className="ml-auto text-xs text-muted-foreground">
 					{exchanges.filter((e) => e.prompt).length} prompts
 				</span>
+			</div>
+			<ChatMinimap exchanges={exchanges} onJump={jumpTo} />
 			</div>
 			<div className="mx-auto max-w-4xl">
 				{exchanges.length === 0 ? (

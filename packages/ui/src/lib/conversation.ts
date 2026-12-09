@@ -1,4 +1,5 @@
 import type { SessionEvent } from "@husk/contracts";
+import { type ToolCategory, toolCategory } from "./tool-category";
 
 /** Quiet stretches longer than this are folded into one "idle" line. */
 export const IDLE_GAP_MS = 5 * 60_000;
@@ -257,4 +258,48 @@ export function findMatches(exchanges: Exchange[], query: string): Match[] {
 	const needle = query.trim().toLowerCase();
 	if (!needle) return [];
 	return matchesWhere(exchanges, (e) => matchesText(e, needle));
+}
+
+export type MinimapLane = "message" | "tool" | "marker";
+
+export interface MinimapMark {
+	index: number;
+	lane: MinimapLane;
+	kind: "prompt" | "reply" | ToolCategory | "error" | "compaction" | "subagent";
+	event: SessionEvent;
+}
+
+/**
+ * The chat as a strip of marks in reading order, one slot per row, so idle hours take no room
+ * and a slot maps straight to a row. Subagent work stays folded behind its marker.
+ */
+export function minimapMarks(exchanges: Exchange[]): { marks: MinimapMark[]; slots: number } {
+	const marks: MinimapMark[] = [];
+	let index = 0;
+	for (const ex of exchanges) {
+		if (ex.prompt) marks.push({ index: index++, lane: "message", kind: "prompt", event: ex.prompt });
+		for (const item of ex.items) {
+			switch (item.type) {
+				case "reply":
+					marks.push({ index: index++, lane: "message", kind: "reply", event: item.event });
+					break;
+				case "tools":
+					for (const e of item.events) {
+						const at = index++;
+						marks.push({ index: at, lane: "tool", kind: toolCategory(e.tool_name), event: e });
+						if (e.status === "error") marks.push({ index: at, lane: "marker", kind: "error", event: e });
+					}
+					break;
+				case "subagent":
+					marks.push({ index: index++, lane: "marker", kind: "subagent", event: item.event });
+					break;
+				case "compaction":
+					marks.push({ index: index++, lane: "marker", kind: "compaction", event: item.event });
+					break;
+				default:
+					break;
+			}
+		}
+	}
+	return { marks, slots: index };
 }

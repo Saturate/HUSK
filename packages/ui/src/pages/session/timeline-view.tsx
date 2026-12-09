@@ -5,6 +5,7 @@ import { useElementWidth } from "../../components/charts/shared";
 import { IDLE_GAP_MS } from "../../lib/conversation";
 import { formatCost, formatTokens } from "../../lib/format";
 import { formatElapsed } from "../../lib/sessions";
+import { TOOL_CATEGORY_COLORS } from "../../lib/tool-category";
 import {
 	type Bar,
 	LANES,
@@ -24,10 +25,6 @@ const LANE_LABELS: Record<Lane, string> = {
 	exec: "Exec",
 	other: "Other tools",
 	subagents: "Subagents",
-};
-const CATEGORY_COLORS: Record<"light" | "dark", Record<"read" | "write" | "exec" | "other", string>> = {
-	dark: { read: "#85b7eb", write: "#5dcaa5", exec: "#d4a843", other: "#9a9a9f" },
-	light: { read: "#2f78c4", write: "#1f9a73", exec: "#a87a12", other: "#7a7a80" },
 };
 const LANE_H = 24;
 const STRIP_H = 96;
@@ -112,7 +109,7 @@ export function TimelineView({ events }: { events: SessionEvent[] }) {
 		return {
 			you: c.you ?? "#3987e5",
 			model: c.model ?? "#9085e9",
-			...CATEGORY_COLORS[mode],
+			...TOOL_CATEGORY_COLORS[mode],
 			subagents: c.subagents ?? "#d95926",
 			cost: c.cost ?? "#c98500",
 			context: c.context ?? "#d55181",

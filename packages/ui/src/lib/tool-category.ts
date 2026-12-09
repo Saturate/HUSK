@@ -47,3 +47,8 @@ export function toolCategory(name: string | null): ToolCategory {
 	if (!name) return "other";
 	return BY_NAME[name.toLowerCase()] ?? "other";
 }
+
+export const TOOL_CATEGORY_COLORS: Record<"light" | "dark", Record<ToolCategory, string>> = {
+	dark: { read: "#85b7eb", write: "#5dcaa5", exec: "#d4a843", other: "#9a9a9f" },
+	light: { read: "#2f78c4", write: "#1f9a73", exec: "#a87a12", other: "#7a7a80" },
+};
