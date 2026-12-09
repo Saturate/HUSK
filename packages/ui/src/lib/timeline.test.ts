@@ -70,7 +70,8 @@ describe("timelineModel", () => {
 		const model = timelineModel([
 			ev("prompt", "p", 0),
 			ev("turn", "t1", 1, { cost_usd: 0.5, input_tokens: 10, cache_read_tokens: 990 }),
-			ev("tool", "a", 2, { parent_span_id: "t1" }),
+			ev("tool", "a", 2, { parent_span_id: "t1", tool_name: "Bash" }),
+			ev("tool", "b", 3, { parent_span_id: "t1", tool_name: "Read", duration_ms: 100 }),
 			ev("turn", "t2", 6, { cost_usd: 0.25, input_tokens: 5, cache_read_tokens: 1995 }),
 			ev("reply", "r", 7, { parent_span_id: "t2" }),
 			ev("compaction", "c", 9),
@@ -80,10 +81,11 @@ describe("timelineModel", () => {
 			model.bars.filter((b) => b.lane === name).map((b) => b.event.span_id);
 		expect(lane("you")).toEqual(["p"]);
 		expect(lane("model")).toEqual(["t1", "t2"]);
-		expect(lane("tools")).toEqual(["a"]);
+		expect(lane("exec")).toEqual(["a"]);
+		expect(lane("read")).toEqual(["b"]);
 		expect(lane("subagents")).toEqual(["s"]);
 		const tool = model.bars.find((b) => b.event.span_id === "a");
-		expect(tool?.end - (tool?.start ?? 0)).toBe(4000);
+		expect(tool?.end - (tool?.start ?? 0)).toBe(1000);
 		expect(tool?.estimated).toBe(true);
 		const turn1 = model.bars.find((b) => b.event.span_id === "t1");
 		expect(turn1?.end).toBe(T0 + 6000);

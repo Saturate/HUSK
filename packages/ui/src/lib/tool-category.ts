@@ -1,0 +1,49 @@
+export type ToolCategory = "read" | "write" | "exec" | "other";
+
+export const TOOL_CATEGORIES: ToolCategory[] = ["read", "write", "exec", "other"];
+
+export const TOOL_CATEGORY_LABELS: Record<ToolCategory, string> = {
+	read: "Read",
+	write: "Write",
+	exec: "Exec",
+	other: "Other",
+};
+
+const BY_NAME: Record<string, ToolCategory> = {
+	read: "read",
+	read_file: "read",
+	view: "read",
+	glob: "read",
+	grep: "read",
+	find: "read",
+	ls: "read",
+	list: "read",
+	list_dir: "read",
+	lsp: "read",
+	webfetch: "read",
+	websearch: "read",
+	web_search: "read",
+	codesearch: "read",
+	write: "write",
+	edit: "write",
+	multiedit: "write",
+	notebookedit: "write",
+	apply_patch: "write",
+	patch: "write",
+	bash: "exec",
+	shell: "exec",
+	exec_command: "exec",
+	local_shell: "exec",
+	write_stdin: "exec",
+	repl: "exec",
+	monitor: "exec",
+	agent: "exec",
+	task: "exec",
+	skill: "exec",
+};
+
+/** Groups tool names from Claude Code, Codex, pi and OpenCode into what they do to the workspace. */
+export function toolCategory(name: string | null): ToolCategory {
+	if (!name) return "other";
+	return BY_NAME[name.toLowerCase()] ?? "other";
+}

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { SessionEvent } from "@husk/contracts";
-import { type ChatItem, buildConversation, findMatches } from "./conversation";
+import { type ChatItem, buildConversation, findMatches, locateSpan } from "./conversation";
 
 let clock = Date.parse("2026-12-01T10:00:00Z");
 
@@ -136,5 +136,20 @@ describe("findMatches", () => {
 			{ spanId: "r", containers: [] },
 		]);
 		expect(findMatches(exchanges, "  ")).toEqual([]);
+	});
+});
+
+describe("locateSpan", () => {
+	test("finds a tool inside its fold, and resolves a turn to the first row it produced", () => {
+		clock = Date.parse("2026-12-01T10:00:00Z");
+		const exchanges = buildConversation([
+			ev("prompt", "p", { text: "Go" }),
+			ev("turn", "t"),
+			ev("tool", "x", { parent_span_id: "t", tool_name: "Bash" }),
+			ev("reply", "r", { parent_span_id: "t", text: "Done" }),
+		]);
+		expect(locateSpan(exchanges, "x")).toEqual({ spanId: "x", containers: ["x"] });
+		expect(locateSpan(exchanges, "t")).toEqual({ spanId: "x", containers: ["x"] });
+		expect(locateSpan(exchanges, "missing")).toBeNull();
 	});
 });

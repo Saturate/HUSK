@@ -1,11 +1,12 @@
 import type { SessionEvent } from "@husk/contracts";
 import { IDLE_GAP_MS, eventStart, subagentOwners } from "./conversation";
+import { TOOL_CATEGORIES, type ToolCategory, toolCategory } from "./tool-category";
 
 /** A span with no recorded end is drawn up to the next event, but never longer than this. */
 export const OPEN_SPAN_CAP_MS = 60_000;
 
-export type Lane = "you" | "model" | "tools" | "subagents";
-export const LANES: Lane[] = ["you", "model", "tools", "subagents"];
+export type Lane = "you" | "model" | ToolCategory | "subagents";
+export const LANES: Lane[] = ["you", "model", ...TOOL_CATEGORIES, "subagents"];
 
 export interface Bar {
 	lane: Lane;
@@ -36,12 +37,20 @@ export interface TimelineModel {
 	context: Point[];
 }
 
-const LANE_OF: Record<string, Lane> = {
-	prompt: "you",
-	turn: "model",
-	tool: "tools",
-	subagent: "subagents",
-};
+function laneOf(e: SessionEvent): Lane | null {
+	switch (e.kind) {
+		case "prompt":
+			return "you";
+		case "turn":
+			return "model";
+		case "tool":
+			return toolCategory(e.tool_name);
+		case "subagent":
+			return "subagents";
+		default:
+			return null;
+	}
+}
 
 function recordedEnd(e: SessionEvent): number | null {
 	if (e.ended_at) return Date.parse(e.ended_at);
@@ -76,7 +85,7 @@ export function timelineModel(events: SessionEvent[]): TimelineModel {
 			markers.push({ at: eventStart(e), kind: "compaction", event: e });
 			continue;
 		}
-		const lane = LANE_OF[e.kind];
+		const lane = laneOf(e);
 		if (!lane) continue;
 		const start = eventStart(e);
 		const recorded = recordedEnd(e);

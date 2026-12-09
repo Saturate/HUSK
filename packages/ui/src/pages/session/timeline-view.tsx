@@ -1,22 +1,36 @@
 import type { SessionEvent } from "@husk/contracts";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "react-router";
 import { useElementWidth } from "../../components/charts/shared";
 import { IDLE_GAP_MS } from "../../lib/conversation";
 import { formatCost, formatTokens } from "../../lib/format";
 import { formatElapsed } from "../../lib/sessions";
-import { type Bar, LANES, type Lane, compressedAxis, timelineModel } from "../../lib/timeline";
+import {
+	type Bar,
+	LANES,
+	type Lane,
+	type TimelineModel,
+	compressedAxis,
+	timelineModel,
+} from "../../lib/timeline";
 import { cn } from "../../lib/utils";
 import { STATUS, seriesColors, useColorMode } from "../../lib/viz/palette";
-import { SpanBody } from "./span-body";
 
 const LANE_LABELS: Record<Lane, string> = {
 	you: "You",
 	model: "Model",
-	tools: "Tools",
+	read: "Read",
+	write: "Write",
+	exec: "Exec",
+	other: "Other tools",
 	subagents: "Subagents",
 };
-const LANE_H = 26;
-const STRIP_H = 56;
+const CATEGORY_COLORS: Record<"light" | "dark", Record<"read" | "write" | "exec" | "other", string>> = {
+	dark: { read: "#85b7eb", write: "#5dcaa5", exec: "#d4a843", other: "#9a9a9f" },
+	light: { read: "#2f78c4", write: "#1f9a73", exec: "#a87a12", other: "#7a7a80" },
+};
+const LANE_H = 24;
+const STRIP_H = 96;
 const LABEL_W = 84;
 const AXIS_H = 22;
 const GAP_W_PX = 28;
@@ -49,13 +63,22 @@ interface Hit {
 	y: number;
 }
 
-export function TimelineView({ traceId, events }: { traceId: string; events: SessionEvent[] }) {
+export function TimelineView({ events }: { events: SessionEvent[] }) {
 	const mode = useColorMode();
 	const [frameRef, frameW] = useElementWidth<HTMLDivElement>();
 	const canvasRef = useRef<HTMLCanvasElement>(null);
 	const [zoom, setZoom] = useState(1);
 	const [hover, setHover] = useState<Hit | null>(null);
-	const [selected, setSelected] = useState<Bar | null>(null);
+	const [, setParams] = useSearchParams();
+
+	function openInChat(bar: Bar) {
+		setParams((prev) => {
+			const next = new URLSearchParams(prev);
+			next.delete("view");
+			next.set("span", bar.event.span_id);
+			return next;
+		});
+	}
 
 	const model = useMemo(() => timelineModel(events), [events]);
 	const plotW = Math.max(200, (frameW - LABEL_W) * zoom);
@@ -89,7 +112,7 @@ export function TimelineView({ traceId, events }: { traceId: string; events: Ses
 		return {
 			you: c.you ?? "#3987e5",
 			model: c.model ?? "#9085e9",
-			tools: c.tools ?? "#199e70",
+			...CATEGORY_COLORS[mode],
 			subagents: c.subagents ?? "#d95926",
 			cost: c.cost ?? "#c98500",
 			context: c.context ?? "#d55181",
@@ -259,10 +282,9 @@ export function TimelineView({ traceId, events }: { traceId: string; events: Ses
 			const next = ordered[e.key === "ArrowRight" ? at + 1 : Math.max(0, at - 1)];
 			if (next) setHover(hitFor(next));
 		} else if (e.key === "Enter" && hover) {
-			setSelected(hover.bar);
+			openInChat(hover.bar);
 		} else if (e.key === "Escape") {
 			setHover(null);
-			setSelected(null);
 		}
 	}
 
@@ -291,72 +313,95 @@ export function TimelineView({ traceId, events }: { traceId: string; events: Ses
 					event (no end recorded).
 				</span>
 			</div>
-			<div ref={frameRef} className="relative overflow-x-auto rounded-lg border">
+			<HoverStrip hit={hover} model={model} breaks={layout.axis.breaks.length} />
+			<div ref={frameRef} className="relative overflow-x-auto rounded-b-lg border border-t-0">
 				<canvas
 					ref={canvasRef}
 					style={{ width, height }}
 					role="img"
-					aria-label={`Session timeline: ${model.bars.length} spans across You, Model, Tools and Subagents, with cost and context strips`}
+					aria-label={`Session timeline: ${model.bars.length} spans across You, Model, Read, Write, Exec, Other tools and Subagents, with cost and context strips. Arrow keys step through spans, Enter opens one in Chat.`}
 					onMouseMove={(e) => setHover(hitTest(e))}
 					onMouseLeave={() => setHover(null)}
-					onClick={(e) => setSelected(hitTest(e)?.bar ?? null)}
+					onClick={(e) => {
+						const bar = hitTest(e)?.bar;
+						if (bar) openInChat(bar);
+					}}
 					onKeyDown={onKey}
 					tabIndex={0}
 					className="cursor-crosshair focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 				/>
-				{hover && <BarTooltip hit={hover} />}
 			</div>
-			{selected && (
-				<div className="mt-3 rounded-lg border">
-					<div className="flex items-center justify-between border-b px-3 py-2 text-sm">
-						<span className="font-medium">
-							{selected.event.tool_name ?? selected.event.name} at {clock(selected.start)}
-						</span>
-						<button
-							type="button"
-							onClick={() => setSelected(null)}
-							className="text-xs text-muted-foreground hover:text-foreground"
-						>
-							Close
-						</button>
-					</div>
-					{selected.event.text && (
-						<p className="whitespace-pre-wrap px-3 py-2 text-sm">{selected.event.text}</p>
-					)}
-					{(selected.event.kind === "tool" || selected.event.kind === "subagent") && (
-						<SpanBody traceId={traceId} spanId={selected.event.span_id} />
-					)}
-				</div>
-			)}
 		</div>
 	);
 }
 
-function BarTooltip({ hit }: { hit: Hit }) {
+function HoverStrip({
+	hit,
+	model,
+	breaks,
+}: { hit: Hit | null; model: TimelineModel; breaks: number }) {
+	if (!hit) {
+		const turns = model.bars.filter((b) => b.lane === "model").length;
+		const tools = model.bars.filter(
+			(b) => b.lane !== "model" && b.lane !== "you" && b.lane !== "subagents",
+		).length;
+		return (
+			<div className="flex h-14 items-center gap-3 rounded-t-lg border bg-card px-3">
+				<span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+					Session
+				</span>
+				<div className="min-w-0 flex-1">
+					<div className="truncate text-sm font-medium">
+						{turns} turns · {tools} tool calls
+						{breaks > 0 ? ` · ${breaks} idle ${breaks === 1 ? "break" : "breaks"} folded` : ""}
+					</div>
+					<div className="truncate text-xs text-muted-foreground">
+						Hover a bar to inspect it, click to open it in Chat. Arrow keys step through spans.
+					</div>
+				</div>
+			</div>
+		);
+	}
 	const { bar } = hit;
 	const e = bar.event;
 	const dur = bar.end - bar.start;
 	const tokens = (e.input_tokens ?? 0) + (e.cache_read_tokens ?? 0) + (e.cache_create_tokens ?? 0);
+	const detail = e.input_preview ?? e.text;
 	return (
-		<div
-			className="pointer-events-none absolute z-20 max-w-xs rounded-md border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground shadow-md"
-			style={{ left: hit.x + 12, top: hit.y + 12 }}
-		>
-			<div className="font-medium">
-				{e.tool_name ?? e.name}
-				{e.status === "error" && <span style={{ color: STATUS.critical }}> · failed</span>}
-			</div>
-			<div className="text-muted-foreground">
-				{clock(bar.start)} ·{" "}
-				{dur > 0 ? `${bar.estimated ? "~" : ""}${formatElapsed(dur)}` : "instant"}
-				{e.cost_usd ? ` · ${formatCost(e.cost_usd)}` : ""}
-				{tokens > 0 ? ` · ${formatTokens(tokens)} context` : ""}
-			</div>
-			{(e.input_preview || e.text) && (
-				<div className="mt-1 line-clamp-3 font-mono text-[11px] text-muted-foreground">
-					{e.input_preview ?? e.text}
+		<div className="flex h-14 items-center gap-3 rounded-t-lg border bg-card px-3">
+			<span className="rounded bg-primary/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-primary">
+				{LANE_LABELS[bar.lane]}
+			</span>
+			<div className="min-w-0 flex-1">
+				<div className="truncate text-sm font-medium">
+					{e.tool_name ?? e.name}
+					{e.status === "error" && <span style={{ color: STATUS.critical }}> · failed</span>}
+					{detail && (
+						<span className="ml-2 font-mono text-xs font-normal text-muted-foreground">{detail}</span>
+					)}
 				</div>
-			)}
+				<div className="truncate text-xs text-muted-foreground">
+					{dur > 0 ? `${bar.estimated ? "~" : ""}${formatElapsed(dur)}` : "instant"}
+					{e.cost_usd ? ` · ${formatCost(e.cost_usd)}` : ""}
+					{tokens > 0 ? ` · ${formatTokens(tokens)} context` : ""}
+				</div>
+			</div>
+			<div className="shrink-0 text-right">
+				<div className="font-mono text-xl font-medium tabular-nums leading-tight">
+					{new Date(bar.start).toLocaleTimeString(undefined, {
+						hour: "2-digit",
+						minute: "2-digit",
+						second: "2-digit",
+					})}
+				</div>
+				<div className="text-[11px] text-muted-foreground">
+					{new Date(bar.start).toLocaleDateString(undefined, {
+						weekday: "short",
+						month: "short",
+						day: "numeric",
+					})}
+				</div>
+			</div>
 		</div>
 	);
 }

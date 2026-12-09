@@ -213,34 +213,48 @@ function matchesText(e: SessionEvent, needle: string): boolean {
 	);
 }
 
-function itemMatches(items: ChatItem[], needle: string, containers: string[]): Match[] {
+type EventTest = (e: SessionEvent) => boolean;
+
+function itemMatches(items: ChatItem[], test: EventTest, containers: string[]): Match[] {
 	return items.flatMap((item): Match[] => {
 		switch (item.type) {
 			case "tools":
 				return item.events
-					.filter((e) => matchesText(e, needle))
+					.filter(test)
 					.map((e) => ({ spanId: e.span_id, containers: [...containers, item.key] }));
 			case "subagent": {
-				const self = matchesText(item.event, needle)
-					? [{ spanId: item.event.span_id, containers }]
-					: [];
-				return [...self, ...itemMatches(item.children, needle, [...containers, item.key])];
+				const self = test(item.event) ? [{ spanId: item.event.span_id, containers }] : [];
+				return [...self, ...itemMatches(item.children, test, [...containers, item.key])];
 			}
 			case "gap":
 				return [];
 			default:
-				return matchesText(item.event, needle) ? [{ spanId: item.event.span_id, containers }] : [];
+				return test(item.event) ? [{ spanId: item.event.span_id, containers }] : [];
 		}
 	});
+}
+
+function matchesWhere(exchanges: Exchange[], test: EventTest): Match[] {
+	return exchanges.flatMap((ex) => [
+		...(ex.prompt && test(ex.prompt) ? [{ spanId: ex.prompt.span_id, containers: [] }] : []),
+		...itemMatches(ex.items, test, []),
+	]);
+}
+
+/**
+ * Where a span shows up in the chat, with the folds to open. A turn has no row of its own,
+ * so it resolves to the first row it produced.
+ */
+export function locateSpan(exchanges: Exchange[], spanId: string): Match | null {
+	return (
+		matchesWhere(exchanges, (e) => e.span_id === spanId)[0] ??
+		matchesWhere(exchanges, (e) => e.parent_span_id === spanId)[0] ??
+		null
+	);
 }
 
 export function findMatches(exchanges: Exchange[], query: string): Match[] {
 	const needle = query.trim().toLowerCase();
 	if (!needle) return [];
-	return exchanges.flatMap((ex) => [
-		...(ex.prompt && matchesText(ex.prompt, needle)
-			? [{ spanId: ex.prompt.span_id, containers: [] }]
-			: []),
-		...itemMatches(ex.items, needle, []),
-	]);
+	return matchesWhere(exchanges, (e) => matchesText(e, needle));
 }

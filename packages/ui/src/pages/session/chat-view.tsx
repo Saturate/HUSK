@@ -21,6 +21,7 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { useSearchParams } from "react-router";
 import { Input } from "../../components/ui/input";
 import {
 	type ChatItem,
@@ -31,6 +32,7 @@ import {
 	eventEnd,
 	eventStart,
 	findMatches,
+	locateSpan,
 } from "../../lib/conversation";
 import { formatCost, formatTokens } from "../../lib/format";
 import { type Inline, parseMarkdown } from "../../lib/markdown";
@@ -556,7 +558,14 @@ export function ChatView({ traceId, events }: { traceId: string; events: Session
 	const inputRef = useRef<HTMLInputElement>(null);
 	const deferredQuery = useDeferredValue(query);
 	const matches = useMemo(() => findMatches(exchanges, deferredQuery), [exchanges, deferredQuery]);
-	const current = matches.length > 0 ? (matches[index % matches.length] ?? null) : null;
+	const searchHit = matches.length > 0 ? (matches[index % matches.length] ?? null) : null;
+	const [params] = useSearchParams();
+	const jumpId = params.get("span");
+	const jump = useMemo(
+		() => (jumpId ? locateSpan(exchanges, jumpId) : null),
+		[exchanges, jumpId],
+	);
+	const current = searchHit ?? jump;
 	const toggle = useCallback(
 		(key: string) =>
 			setOpen((prev) => {
@@ -586,16 +595,20 @@ export function ChatView({ traceId, events }: { traceId: string; events: Session
 	useEffect(() => {
 		if (!current) return;
 		let marked: Element | null = null;
+		const behavior = current === searchHit ? "smooth" : "auto";
+		let settle = 0;
 		const id = requestAnimationFrame(() => {
 			marked = document.querySelector(`[data-span-id="${CSS.escape(current.spanId)}"]`);
 			marked?.classList.add(...CURRENT_MATCH);
-			marked?.scrollIntoView({ block: "center", behavior: "smooth" });
+			marked?.scrollIntoView({ block: "center", behavior });
+			settle = requestAnimationFrame(() => marked?.scrollIntoView({ block: "center", behavior }));
 		});
 		return () => {
 			cancelAnimationFrame(id);
+			cancelAnimationFrame(settle);
 			marked?.classList.remove(...CURRENT_MATCH);
 		};
-	}, [current]);
+	}, [current, searchHit]);
 
 	function step(delta: number) {
 		if (matches.length === 0) return;

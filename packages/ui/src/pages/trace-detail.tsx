@@ -36,7 +36,7 @@ const VIEWS: Record<Design, ViewDef[]> = {
 		{
 			id: "timeline",
 			label: "Timeline",
-			render: (p) => <TimelineView traceId={p.traceId} events={p.detail.events} />,
+			render: (p) => <TimelineView events={p.detail.events} />,
 		},
 		{
 			id: "tree",
