@@ -11,6 +11,7 @@ import {
 interface SidebarContextValue {
 	isOpen: boolean;
 	isMobile: boolean;
+	compact: boolean;
 	toggle: () => void;
 	close: () => void;
 }
@@ -24,8 +25,11 @@ export function SidebarProvider({ children }: { children: ReactNode }) {
 	const [isMobile, setIsMobile] = useState(false);
 	const [isOpen, setIsOpen] = useState(() => {
 		if (typeof window === "undefined") return true;
-		const stored = localStorage.getItem(STORAGE_KEY);
-		return stored !== "collapsed";
+		try {
+			return localStorage.getItem(STORAGE_KEY) === "expanded";
+		} catch {
+			return false;
+		}
 	});
 
 	useEffect(() => {
@@ -53,7 +57,7 @@ export function SidebarProvider({ children }: { children: ReactNode }) {
 	}, [isMobile]);
 
 	const value = useMemo(
-		() => ({ isOpen, isMobile, toggle, close }),
+		() => ({ isOpen, isMobile, compact: !isMobile && !isOpen, toggle, close }),
 		[isOpen, isMobile, toggle, close],
 	);
 

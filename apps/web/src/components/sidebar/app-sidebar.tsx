@@ -14,6 +14,8 @@ import {
 	KeyRound,
 	LayoutDashboard,
 	LogOut,
+	PanelLeftClose,
+	PanelLeftOpen,
 	Radar,
 	ServerCog,
 	Settings2,
@@ -27,29 +29,53 @@ import { SidebarItem } from "./sidebar-item";
 
 export function AppSidebar() {
 	const { isAdmin, username, logout } = useAuth();
-	const { isOpen, isMobile, close } = useSidebar();
+	const { isOpen, isMobile, compact, toggle, close } = useSidebar();
 	const acronym = useMemo(() => randomBackronym(), []);
 
 	return (
 		<aside
 			className={cn(
-				"flex h-full w-60 shrink-0 flex-col bg-sidebar text-sidebar-foreground border-r border-sidebar-border",
+				"flex h-full shrink-0 flex-col bg-sidebar text-sidebar-foreground border-r border-sidebar-border",
+				compact ? "w-[68px]" : "w-60",
 				isMobile && "fixed inset-y-0 left-0 z-40 shadow-xl transition-transform duration-200",
 				isMobile && !isOpen && "-translate-x-full",
 				isMobile && isOpen && "translate-x-0",
-				!isMobile && !isOpen && "hidden",
 			)}
 		>
 			{/* Header */}
-			<div className="flex h-14 shrink-0 items-center gap-2 border-b border-sidebar-border px-4">
-				<span className="text-lg font-bold text-sidebar-primary" title={acronym}>
+			<div
+				className={cn(
+					"flex h-12 shrink-0 items-center border-b border-sidebar-border",
+					compact ? "flex-col justify-center gap-0.5 px-1" : "justify-between gap-2 px-4",
+				)}
+			>
+				<span
+					className={cn("font-bold text-sidebar-primary", compact ? "text-xs" : "text-lg")}
+					title={acronym}
+				>
 					HUSK
 				</span>
+				{!isMobile && (
+					<button
+						type="button"
+						onClick={toggle}
+						aria-label={compact ? "Expand sidebar" : "Collapse sidebar"}
+						title={compact ? "Expand sidebar" : "Collapse sidebar"}
+						className="rounded p-0.5 text-sidebar-foreground/60 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground"
+					>
+						{compact ? (
+							<PanelLeftOpen className="h-3.5 w-3.5" />
+						) : (
+							<PanelLeftClose className="h-4 w-4" />
+						)}
+					</button>
+				)}
 			</div>
 
 			{/* Navigation */}
 			{/* biome-ignore lint/a11y/useKeyWithClickEvents: mobile sidebar close on nav click */}
-			<nav className="flex-1 overflow-y-auto py-3 space-y-4" onClick={isMobile ? close : undefined}>
+			<nav
+				className={cn("flex-1 overflow-y-auto", compact ? "space-y-1 py-2" : "space-y-4 py-3")} onClick={isMobile ? close : undefined}>
 				<SidebarGroup label="Agents">
 					<SidebarItem icon={Radar} to="/now" label="Now" />
 					<SidebarItem icon={Activity} to="/tracing" label="Sessions" />
@@ -85,12 +111,12 @@ export function AppSidebar() {
 			</nav>
 
 			{/* Footer */}
-			<div className="shrink-0 border-t border-sidebar-border px-3 py-3">
-				<div className="flex items-center gap-2">
+			<div className={cn("shrink-0 border-t border-sidebar-border", compact ? "px-1 py-2" : "px-3 py-3")}>
+				<div className={cn("flex items-center gap-2", compact && "flex-col")}>
 					<div className="flex h-7 w-7 items-center justify-center rounded-full bg-sidebar-accent text-xs font-medium text-sidebar-accent-foreground">
 						{username?.charAt(0).toUpperCase() ?? "?"}
 					</div>
-					<span className="flex-1 truncate text-sm">{username}</span>
+					{!compact && <span className="flex-1 truncate text-sm">{username}</span>}
 					<button
 						type="button"
 						onClick={logout}

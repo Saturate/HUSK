@@ -137,7 +137,7 @@ export function SessionRail({ activeTraceId }: { activeTraceId: string }) {
 					/>
 				</div>
 			</div>
-			<div className="min-h-0 flex-1 overflow-y-auto p-1.5">
+			<div className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-1.5">
 				{query.isLoading && <p className="p-2 text-xs text-muted-foreground">Loading...</p>}
 				{query.isSuccess && groups.length === 0 && (
 					<p className="p-2 text-xs text-muted-foreground">No sessions in the last 30 days.</p>
