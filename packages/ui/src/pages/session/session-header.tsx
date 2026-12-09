@@ -8,9 +8,11 @@ import { AGENT_ORDER, STATUS, seriesColors, useColorMode } from "../../lib/viz/p
 
 function Stat({ label, value, tone }: { label: string; value: string; tone?: string }) {
 	return (
-		<div className="min-w-0">
-			<div className="text-[11px] uppercase tracking-wide text-muted-foreground">{label}</div>
-			<div className="truncate text-sm font-medium tabular-nums" style={{ color: tone }}>
+		<div className="whitespace-nowrap">
+			<div className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+				{label}
+			</div>
+			<div className="font-mono text-sm font-medium tabular-nums" style={{ color: tone }}>
 				{value}
 			</div>
 		</div>
@@ -52,7 +54,7 @@ export function SessionHeader({
 				<span style={{ color: state === "Working" ? STATUS.good : undefined }}>{state}</span>
 				{notificationCount > 0 && <span>{notificationCount} startup notices hidden</span>}
 			</div>
-			<div className="mt-3 grid grid-cols-3 gap-3 rounded-lg border px-4 py-3 sm:grid-cols-5 lg:grid-cols-9">
+			<div className="mt-3 flex flex-wrap gap-x-7 gap-y-2 rounded-lg border bg-card px-4 py-2.5">
 				<Stat label="Cost" value={formatCost(session.total_cost_usd)} />
 				<Stat label="Duration" value={formatElapsed(sessionDurationMs(session))} />
 				<Stat label="Turns" value={String(session.total_turns)} />

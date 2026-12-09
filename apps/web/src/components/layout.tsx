@@ -6,9 +6,11 @@ import {
 	CardHeader,
 	CardTitle,
 } from "@husk/ui/components/ui/card";
+import { pageWidth } from "@husk/ui/lib/layout";
 import { cn } from "@husk/ui/lib/utils";
 import { Menu } from "lucide-react";
 import type { ReactNode } from "react";
+import { useLocation } from "react-router";
 
 export function AuthLayout({
 	title,
@@ -34,6 +36,7 @@ export function AuthLayout({
 
 function AppLayoutInner({ children }: { children: ReactNode }) {
 	const { isOpen, isMobile, toggle, close } = useSidebar();
+	const width = pageWidth(useLocation().pathname);
 
 	return (
 		<div className="flex h-svh">
@@ -61,8 +64,17 @@ function AppLayoutInner({ children }: { children: ReactNode }) {
 					<span className="text-sm font-semibold">HUSK</span>
 				</header>
 
-				<main id="main-content" className={cn("flex-1 overflow-y-auto p-6")}>
-					<div className="mx-auto max-w-6xl">{children}</div>
+				<main
+					id="main-content"
+					className={cn("min-h-0 flex-1", width === "bleed" ? "overflow-hidden" : "overflow-y-auto p-6")}
+				>
+					{width === "bleed" ? (
+						children
+					) : (
+						<div className={cn("mx-auto", width === "wide" ? "max-w-[1600px]" : "max-w-6xl")}>
+							{children}
+						</div>
+					)}
 				</main>
 			</div>
 		</div>

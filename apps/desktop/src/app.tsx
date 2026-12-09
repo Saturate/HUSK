@@ -1,6 +1,7 @@
 import { configureApi } from "@husk/ui/api";
 import { Button } from "@husk/ui/components/ui/button";
 import { DesignProvider } from "@husk/ui/lib/design";
+import { pageWidth } from "@husk/ui/lib/layout";
 import { cn } from "@husk/ui/lib/utils";
 import { DashboardPage } from "@husk/ui/pages/dashboard";
 import { NowPage } from "@husk/ui/pages/now";
@@ -11,7 +12,7 @@ import { UsagePage } from "@husk/ui/pages/usage";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { Activity, DatabaseZap, Gauge, LayoutDashboard, LogOut, Radar, Radio } from "lucide-react";
 import type { ReactNode } from "react";
-import { HashRouter, NavLink, Navigate, Route, Routes } from "react-router";
+import { HashRouter, NavLink, Navigate, Route, Routes, useLocation } from "react-router";
 import { type Settings, backend, backendFetch } from "./backend";
 import { CollectorPage } from "./collector-page";
 import { SetupScreen } from "./setup";
@@ -34,8 +35,9 @@ function Layout({
 	onDisconnect,
 	children,
 }: { settings: Settings; onDisconnect: () => void; children: ReactNode }) {
+	const bleed = pageWidth(useLocation().pathname) === "bleed";
 	return (
-		<div className="flex min-h-screen bg-background text-foreground">
+		<div className="flex h-screen bg-background text-foreground">
 			<nav className="flex w-52 shrink-0 flex-col border-r border-border p-3">
 				<span className="mb-4 px-2 text-lg font-bold text-primary">HUSK</span>
 				{NAV.map(({ to, label, icon: Icon }) => (
@@ -65,7 +67,14 @@ function Layout({
 					</Button>
 				</div>
 			</nav>
-			<main className="min-w-0 flex-1 overflow-y-auto p-6">{children}</main>
+			<main
+				className={cn(
+					"min-w-0 flex-1",
+					bleed ? "overflow-hidden" : "overflow-y-auto p-6",
+				)}
+			>
+				{children}
+			</main>
 		</div>
 	);
 }
