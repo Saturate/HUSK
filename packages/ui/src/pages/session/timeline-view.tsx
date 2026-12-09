@@ -11,7 +11,9 @@ import {
 	LANES,
 	type Lane,
 	type TimelineModel,
+	type RangeSummary,
 	compressedAxis,
+	summarizeRange,
 	timelineModel,
 } from "../../lib/timeline";
 import { cn } from "../../lib/utils";
@@ -36,6 +38,12 @@ const MIN_LABELLED_GAP_PX = 14;
 const DAY_MS = 86_400_000;
 const MIN_BAR_PX = 2;
 const ZOOMS = [1, 2, 4, 8, 16];
+const DRAG_THRESHOLD_PX = 4;
+
+interface Range {
+	from: number;
+	to: number;
+}
 
 function themeColor(name: string, fallback: string): string {
 	const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -66,6 +74,8 @@ export function TimelineView({ events }: { events: SessionEvent[] }) {
 	const canvasRef = useRef<HTMLCanvasElement>(null);
 	const [zoom, setZoom] = useState(1);
 	const [hover, setHover] = useState<Hit | null>(null);
+	const [measure, setMeasure] = useState<Range | null>(null);
+	const drag = useRef<{ x: number; moved: boolean } | null>(null);
 	const [, setParams] = useSearchParams();
 
 	function openInChat(bar: Bar) {
@@ -164,6 +174,22 @@ export function TimelineView({ events }: { events: SessionEvent[] }) {
 		});
 
 		const lanesBottom = AXIS_H + lanesH;
+		if (measure) {
+			const x0 = px(Math.min(measure.from, measure.to));
+			const x1 = px(Math.max(measure.from, measure.to));
+			const accent = themeColor("--primary", "#3d9bff");
+			ctx.fillStyle = accent;
+			ctx.globalAlpha = 0.12;
+			ctx.fillRect(x0, AXIS_H, x1 - x0, height - AXIS_H);
+			ctx.globalAlpha = 1;
+			ctx.strokeStyle = accent;
+			for (const x of [x0, x1]) {
+				ctx.beginPath();
+				ctx.moveTo(Math.round(x) + 0.5, AXIS_H);
+				ctx.lineTo(Math.round(x) + 0.5, height);
+				ctx.stroke();
+			}
+		}
 		for (const br of axis.breaks) {
 			const x = LABEL_W + br.x * layout.scale;
 			const w = layout.gapPx;
@@ -240,7 +266,18 @@ export function TimelineView({ events }: { events: SessionEvent[] }) {
 			formatTokens,
 			true,
 		);
-	}, [layout, model, width, height, frameW, colors, hover, lanesH]);
+	}, [layout, model, width, height, frameW, colors, hover, lanesH, measure]);
+
+	function timeAt(e: React.PointerEvent<HTMLCanvasElement>): number {
+		const x = e.clientX - e.currentTarget.getBoundingClientRect().left;
+		const ax = Math.min(layout.axis.total, Math.max(0, (x - LABEL_W) / layout.scale));
+		return layout.axis.fromX(ax);
+	}
+
+	const summary = useMemo(
+		() => (measure ? summarizeRange(model, measure.from, measure.to) : null),
+		[model, measure],
+	);
 
 	function hitTest(e: React.MouseEvent<HTMLCanvasElement>): Hit | null {
 		const rect = e.currentTarget.getBoundingClientRect();
@@ -281,7 +318,8 @@ export function TimelineView({ events }: { events: SessionEvent[] }) {
 		} else if (e.key === "Enter" && hover) {
 			openInChat(hover.bar);
 		} else if (e.key === "Escape") {
-			setHover(null);
+			if (measure) setMeasure(null);
+			else setHover(null);
 		}
 	}
 
@@ -306,28 +344,108 @@ export function TimelineView({ events }: { events: SessionEvent[] }) {
 					))}
 				</fieldset>
 				<span>
-					Idle stretches over {formatElapsed(IDLE_GAP_MS)} are folded. Faded bars end at the next
-					event (no end recorded).
+					Drag across the chart to measure a stretch. Idle stretches over{" "}
+					{formatElapsed(IDLE_GAP_MS)} are folded; faded bars end at the next event.
 				</span>
 			</div>
-			<HoverStrip hit={hover} model={model} breaks={layout.axis.breaks.length} />
+			{measure && summary && !hover ? (
+				<MeasureStrip range={measure} summary={summary} onClear={() => setMeasure(null)} />
+			) : (
+				<HoverStrip hit={hover} model={model} breaks={layout.axis.breaks.length} />
+			)}
 			<div ref={frameRef} className="relative overflow-x-auto rounded-b-lg border border-t-0">
 				<canvas
 					ref={canvasRef}
 					style={{ width, height }}
 					role="img"
 					aria-label={`Session timeline: ${model.bars.length} spans across You, Model, Read, Write, Exec, Other tools and Subagents, with cost and context strips. Arrow keys step through spans, Enter opens one in Chat.`}
-					onMouseMove={(e) => setHover(hitTest(e))}
-					onMouseLeave={() => setHover(null)}
-					onClick={(e) => {
+					onPointerDown={(e) => {
+						const x = e.clientX - e.currentTarget.getBoundingClientRect().left;
+						if (x < LABEL_W) return;
+						e.currentTarget.setPointerCapture(e.pointerId);
+						drag.current = { x, moved: false };
+					}}
+					onPointerMove={(e) => {
+						const d = drag.current;
+						const x = e.clientX - e.currentTarget.getBoundingClientRect().left;
+						if (d && (d.moved || Math.abs(x - d.x) > DRAG_THRESHOLD_PX)) {
+							const from = layout.axis.fromX(
+								Math.min(layout.axis.total, Math.max(0, (d.x - LABEL_W) / layout.scale)),
+							);
+							d.moved = true;
+							setHover(null);
+							setMeasure({ from, to: timeAt(e) });
+							return;
+						}
+						setHover(hitTest(e));
+					}}
+					onPointerUp={(e) => {
+						const d = drag.current;
+						drag.current = null;
+						if (d?.moved) return;
 						const bar = hitTest(e)?.bar;
 						if (bar) openInChat(bar);
+						else setMeasure(null);
 					}}
+					onPointerLeave={() => setHover(null)}
 					onKeyDown={onKey}
 					tabIndex={0}
-					className="cursor-crosshair focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+					className="cursor-crosshair touch-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 				/>
 			</div>
+		</div>
+	);
+}
+
+function MeasureStrip({
+	range,
+	summary: s,
+	onClear,
+}: { range: Range; summary: RangeSummary; onClear: () => void }) {
+	const lo = Math.min(range.from, range.to);
+	const hi = Math.max(range.from, range.to);
+	const sameDay = new Date(lo).toDateString() === new Date(hi).toDateString();
+	const fmt = (t: number) =>
+		new Date(t).toLocaleString(undefined, {
+			weekday: sameDay ? undefined : "short",
+			hour: "2-digit",
+			minute: "2-digit",
+		});
+	const parts = [
+		`${s.prompts} ${s.prompts === 1 ? "prompt" : "prompts"}`,
+		`${s.turns} turns`,
+		`${s.tools} tool calls`,
+		s.subagents > 0 ? `${s.subagents} subagents` : null,
+	].filter((p): p is string => p !== null);
+	return (
+		<div className="flex h-14 items-center gap-3 rounded-t-lg border bg-card px-3">
+			<span className="rounded bg-primary/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-primary">
+				Measure
+			</span>
+			<div className="min-w-0 flex-1">
+				<div className="truncate text-sm font-medium">
+					{parts.join(" · ")}
+					{s.failed > 0 && <span style={{ color: STATUS.critical }}> · {s.failed} failed</span>}
+				</div>
+				<div className="truncate text-xs text-muted-foreground">
+					{fmt(lo)} to {fmt(hi)} · Esc or click empty space to clear
+				</div>
+			</div>
+			<div className="shrink-0 text-right">
+				<div className="font-mono text-xl font-medium tabular-nums leading-tight">
+					{formatCost(s.costUsd)}
+				</div>
+				<div className="text-[11px] text-muted-foreground">
+					{formatElapsed(hi - lo)} wall clock
+				</div>
+			</div>
+			<button
+				type="button"
+				onClick={onClear}
+				className="shrink-0 rounded border px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground"
+			>
+				Clear
+			</button>
 		</div>
 	);
 }

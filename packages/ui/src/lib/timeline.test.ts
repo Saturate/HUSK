@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { SessionEvent } from "@husk/contracts";
-import { compressedAxis, timelineModel } from "./timeline";
+import { compressedAxis, summarizeRange, timelineModel } from "./timeline";
 
 const T0 = Date.parse("2026-12-01T10:00:00Z");
 
@@ -107,5 +107,19 @@ describe("timelineModel", () => {
 		const model = timelineModel([ev("tool", "a", 0), ev("prompt", "p", 3600)]);
 		const tool = model.bars.find((b) => b.event.span_id === "a");
 		expect(tool?.end - (tool?.start ?? 0)).toBe(60_000);
+	});
+});
+
+describe("summarizeRange", () => {
+	test("counts what starts inside the range, in either drag direction", () => {
+		const model = timelineModel([
+			ev("prompt", "p", 0),
+			ev("turn", "t1", 1, { cost_usd: 0.5 }),
+			ev("tool", "a", 2, { tool_name: "Bash", parent_span_id: "t1", status: "error" }),
+			ev("turn", "t2", 30, { cost_usd: 0.25 }),
+		]);
+		const early = summarizeRange(model, T0 + 10_000, T0);
+		expect(early).toEqual({ prompts: 1, turns: 1, tools: 1, failed: 1, subagents: 0, costUsd: 0.5 });
+		expect(summarizeRange(model, T0 + 20_000, T0 + 40_000).turns).toBe(1);
 	});
 });

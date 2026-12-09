@@ -194,3 +194,30 @@ export function compressedAxis(
 
 	return { origin, toX, fromX, total: x, breaks };
 }
+
+export interface RangeSummary {
+	prompts: number;
+	turns: number;
+	tools: number;
+	failed: number;
+	subagents: number;
+	costUsd: number;
+}
+
+/** What happened between two instants: every bar that starts inside [from, to] counts once. */
+export function summarizeRange(model: TimelineModel, from: number, to: number): RangeSummary {
+	const lo = Math.min(from, to);
+	const hi = Math.max(from, to);
+	const out: RangeSummary = { prompts: 0, turns: 0, tools: 0, failed: 0, subagents: 0, costUsd: 0 };
+	for (const b of model.bars) {
+		if (b.start < lo || b.start > hi) continue;
+		if (b.lane === "you") out.prompts++;
+		else if (b.lane === "model") {
+			out.turns++;
+			out.costUsd += b.event.cost_usd ?? 0;
+		} else if (b.lane === "subagents") out.subagents++;
+		else out.tools++;
+		if (b.event.status === "error") out.failed++;
+	}
+	return out;
+}
