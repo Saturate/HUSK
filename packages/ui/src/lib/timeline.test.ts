@@ -66,6 +66,16 @@ describe("compressedAxis", () => {
 });
 
 describe("timelineModel", () => {
+	test("only messages the user typed count as prompts", () => {
+		const model = timelineModel([
+			ev("prompt", "instructions", 0, { text: "# AGENTS.md instructions\n" }),
+			ev("prompt", "typed", 1, { text: "fix the build" }),
+			ev("prompt", "notification", 2, { text: "<task-notification>done</task-notification>" }),
+		]);
+		expect(model.bars.map((b) => b.event.span_id)).toEqual(["typed"]);
+		expect(summarizeRange(model, T0, T0 + 10_000).prompts).toBe(1);
+	});
+
 	test("puts events in lanes and estimates ends that the source did not record", () => {
 		const model = timelineModel([
 			ev("prompt", "p", 0),

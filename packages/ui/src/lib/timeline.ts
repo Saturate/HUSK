@@ -1,5 +1,6 @@
 import type { SessionEvent } from "@husk/contracts";
 import { IDLE_GAP_MS, eventStart, subagentOwners } from "./conversation";
+import { isHarnessText } from "./prompt-text";
 import { TOOL_CATEGORIES, type ToolCategory, toolCategory } from "./tool-category";
 
 /** A span with no recorded end is drawn up to the next event, but never longer than this. */
@@ -40,7 +41,7 @@ export interface TimelineModel {
 function laneOf(e: SessionEvent): Lane | null {
 	switch (e.kind) {
 		case "prompt":
-			return "you";
+			return isHarnessText(e.text ?? "") ? null : "you";
 		case "turn":
 			return "model";
 		case "tool":
