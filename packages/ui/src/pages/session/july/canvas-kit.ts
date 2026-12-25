@@ -1,6 +1,7 @@
 import type { SessionEvent } from "@husk/contracts";
 import { useMemo } from "react";
 import { IDLE_GAP_MS } from "../../../lib/conversation";
+import { promptLine } from "../../../lib/prompt-text";
 import type { SpanTime } from "../../../lib/span-layout";
 import { type Axis, compressedAxis } from "../../../lib/timeline";
 import { type ColorMode, STATUS, seriesColors, useColorMode } from "../../../lib/viz/palette";
@@ -49,7 +50,8 @@ export function prepareCanvas(
 export function spanLabel(e: SessionEvent): string {
 	if (e.kind === "tool") return `${e.tool_name ?? e.name} ${e.input_preview ?? ""}`;
 	if (e.kind === "subagent") return `subagent ${e.text?.split("\n")[0] ?? e.name}`;
-	if (e.kind === "prompt" || e.kind === "reply") return `${e.kind} ${e.text?.split("\n")[0] ?? ""}`;
+	if (e.kind === "prompt") return `prompt ${promptLine(e.text)}`;
+	if (e.kind === "reply") return `reply ${e.text?.split("\n")[0] ?? ""}`;
 	if (e.kind === "turn") return `turn ${e.model?.replace(/^claude-/, "") ?? ""}`;
 	return e.name;
 }

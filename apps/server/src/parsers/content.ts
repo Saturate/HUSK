@@ -2,8 +2,26 @@
 export const MAX_OUTPUT = 8000;
 const MAX_TITLE = 200;
 
-/** A prompt's first line, as the session title until the agent names it. */
-export function titleFromPrompt(text: string): string {
+const HARNESS_TEXT =
+	/^\s*(<(task-notification|command-|local-command|system-reminder|bash-|artifact-content-)|# AGENTS\.md instructions)/;
+
+export function isHarnessText(text: string): boolean {
+	return HARNESS_TEXT.test(text);
+}
+
+function slashCommandWithArgs(text: string): string | null {
+	const name = /<command-name>(.*?)<\/command-name>/s.exec(text)?.[1]?.trim();
+	const args = /<command-args>(.*?)<\/command-args>/s.exec(text)?.[1]?.trim();
+	return name && args ? `${name} ${args}` : null;
+}
+
+/**
+ * A prompt's first line, as the session title until the agent names it. Null
+ * when the text says nothing about the session, so a later prompt can title it.
+ */
+export function titleFromPrompt(prompt: string): string | null {
+	const text = isHarnessText(prompt) ? slashCommandWithArgs(prompt) : prompt;
+	if (!text?.trim()) return null;
 	const first = text.trim().split("\n")[0] ?? "";
 	return first.slice(0, MAX_TITLE);
 }

@@ -39,6 +39,7 @@ import {
 } from "../../lib/conversation";
 import { formatCost, formatTokens } from "../../lib/format";
 import { type Inline, parseMarkdown } from "../../lib/markdown";
+import { isHarnessText } from "../../lib/prompt-text";
 import { formatElapsed } from "../../lib/sessions";
 import { TOOL_CATEGORY_COLORS, toolCategory } from "../../lib/tool-category";
 import { cn } from "../../lib/utils";
@@ -557,11 +558,9 @@ function Items({ items }: { items: ChatItem[] }) {
 	);
 }
 
-const INJECTED = /^\s*<(task-notification|command-|local-command|system-reminder|bash-)/;
-
 function PromptBubble({ prompt }: { prompt: SessionEvent }) {
 	const text = prompt.text ?? "";
-	const injected = INJECTED.test(text);
+	const injected = isHarnessText(text);
 	return (
 		<Anchor spanId={prompt.span_id} className="mb-3 flex justify-end">
 			<div
@@ -729,7 +728,8 @@ export function ChatView({ traceId, events }: { traceId: string; events: Session
 								</>
 							)}
 							<span className="ml-auto text-xs text-muted-foreground">
-								{exchanges.filter((e) => e.prompt).length} prompts
+								{exchanges.filter((e) => e.prompt && !isHarnessText(e.prompt.text ?? "")).length}{" "}
+								prompts
 							</span>
 						</div>
 						<ChatMinimap exchanges={exchanges} onJump={jumpTo} />

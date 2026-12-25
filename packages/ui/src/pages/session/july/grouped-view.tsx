@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight, TriangleAlert } from "lucide-react";
 import { type ReactNode, useMemo, useState } from "react";
 import { type Stats, statsOf, subagentOwners } from "../../../lib/conversation";
 import { formatCost, formatTokens } from "../../../lib/format";
+import { promptLine } from "../../../lib/prompt-text";
 import { formatElapsed } from "../../../lib/sessions";
 import { type SpanTime, spanTimes } from "../../../lib/span-layout";
 import { cn } from "../../../lib/utils";
@@ -213,7 +214,9 @@ export function GroupedView({
 				prompts.push({
 					key: e.span_id,
 					title:
-						e.kind === "prompt" ? firstLine(e.text, "(empty prompt)") : "Before the first prompt",
+						e.kind === "prompt"
+							? promptLine(e.text) || "(empty prompt)"
+							: "Before the first prompt",
 					events: [],
 					stats: statsOf([]),
 				});

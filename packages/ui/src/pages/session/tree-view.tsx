@@ -2,6 +2,7 @@ import type { SessionEvent } from "@husk/contracts";
 import { ChevronDown, ChevronRight, TriangleAlert } from "lucide-react";
 import { useMemo, useState } from "react";
 import { formatCost, formatTokens } from "../../lib/format";
+import { isHarnessText, promptLine } from "../../lib/prompt-text";
 import { type TreeNode, buildSessionTree, subtreeCost } from "../../lib/session-tree";
 import { formatElapsed } from "../../lib/sessions";
 import { type Bar, timelineModel } from "../../lib/timeline";
@@ -9,8 +10,13 @@ import { cn } from "../../lib/utils";
 import { STATUS } from "../../lib/viz/palette";
 import { SpanBody } from "./span-body";
 
+function kindLabel(e: SessionEvent): string {
+	return e.kind === "prompt" && isHarnessText(e.text ?? "") ? "harness" : e.kind;
+}
+
 function label(e: SessionEvent): string {
-	if (e.kind === "prompt" || e.kind === "reply") return (e.text ?? "").split("\n")[0] ?? "";
+	if (e.kind === "prompt") return promptLine(e.text);
+	if (e.kind === "reply") return (e.text ?? "").split("\n")[0] ?? "";
 	if (e.kind === "tool") return e.input_preview ?? "";
 	if (e.kind === "subagent") return e.name.replace(/^subagent\//, "");
 	return e.model?.replace(/^claude-/, "") ?? "";
@@ -57,7 +63,7 @@ function Row({ node, depth, bars, traceId }: RowProps) {
 					) : (
 						<span className="inline-block w-3.5" />
 					)}
-					<span className="w-16 shrink-0 text-muted-foreground">{e.kind}</span>
+					<span className="w-16 shrink-0 text-muted-foreground">{kindLabel(e)}</span>
 					{e.tool_name && <span className="shrink-0 font-medium">{e.tool_name}</span>}
 					{canOpen ? (
 						<button

@@ -5,7 +5,7 @@ import { recordRateLimit, windowForMinutes } from "../rate-limits.js";
 import { deterministicSpanId, traceIdForSession } from "../span-ids.js";
 import type { UpsertSpanParams } from "../span-merge.js";
 import { canWriteTrace } from "../trace-ownership.js";
-import { MAX_OUTPUT, outputText, titleFromPrompt } from "./content.js";
+import { MAX_OUTPUT, isHarnessText, outputText, titleFromPrompt } from "./content.js";
 import type { EventParser } from "./index.js";
 import { projectName } from "./project.js";
 
@@ -260,7 +260,7 @@ export const parseCodex: EventParser = async (events, { provider, apiKeyId }) =>
 					.flatMap((c) => (c.type === "input_text" && c.text ? [c.text] : []))
 					.join("\n");
 				// Codex injects environment and instruction blocks as user messages.
-				if (!text || text.trimStart().startsWith("<")) continue;
+				if (!text || text.trimStart().startsWith("<") || isHarnessText(text)) continue;
 				await upsert({
 					traceId,
 					spanId: deterministicSpanId(traceId, "prompt", msg.data.id ?? `${event.offset}`),
@@ -271,7 +271,8 @@ export const parseCodex: EventParser = async (events, { provider, apiKeyId }) =>
 					inputSummary: text.slice(0, MAX_SUMMARY),
 					attributes: { prompt_length: text.length },
 				});
-				await provider.setTraceTitle(traceId, titleFromPrompt(text), "prompt");
+				const title = titleFromPrompt(text);
+				if (title) await provider.setTraceTitle(traceId, title, "prompt");
 			}
 		} catch (err) {
 			if (isTransientDbError(err)) throw err;

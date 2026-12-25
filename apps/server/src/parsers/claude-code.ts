@@ -293,7 +293,8 @@ export const parseClaudeCode: EventParser = async (events, { provider, apiKeyId 
 							inputSummary: text.slice(0, MAX_SUMMARY),
 							attributes: { prompt_id: line.promptId, prompt_length: text.length },
 						});
-						await provider.setTraceTitle(traceId, titleFromPrompt(text), "prompt");
+						const title = titleFromPrompt(text);
+						if (title) await provider.setTraceTitle(traceId, title, "prompt");
 					}
 				}
 				continue;

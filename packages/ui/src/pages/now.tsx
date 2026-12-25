@@ -7,6 +7,7 @@ import { api } from "../api";
 import { agentLabel } from "../lib/agents";
 import { formatCost, formatTokens } from "../lib/format";
 import { boardHeadline, byOldestWait, stopwatch, waitTint } from "../lib/live";
+import { isHarnessText, promptLine } from "../lib/prompt-text";
 import { contextWindow, formatElapsed } from "../lib/sessions";
 import { cn, relativeTime } from "../lib/utils";
 import { AGENT_ORDER, STATUS, seriesColors, useColorMode } from "../lib/viz/palette";
@@ -47,7 +48,10 @@ function latestLine(s: LiveSession): { label: string; text: string; mono: boolea
 		return { label: e.tool_name ?? "tool", text: e.input_preview ?? "", mono: true };
 	if (e.kind === "reply")
 		return { label: "Said", text: e.text?.split("\n").find((l) => l.trim()) ?? "", mono: false };
-	if (e.kind === "prompt") return { label: "You", text: e.text?.split("\n")[0] ?? "", mono: false };
+	if (e.kind === "prompt") {
+		const label = isHarnessText(e.text ?? "") ? "Harness" : "You";
+		return { label, text: promptLine(e.text), mono: false };
+	}
 	if (e.kind === "subagent")
 		return { label: "Subagent", text: e.text?.split("\n")[0] ?? "", mono: false };
 	if (e.kind === "compaction") return { label: "Context", text: "compacted", mono: false };
