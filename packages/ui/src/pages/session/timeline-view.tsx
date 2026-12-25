@@ -62,6 +62,12 @@ function clock(t: number): string {
 	return new Date(t).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 }
 
+interface PlacedBar {
+	bar: Bar;
+	x0: number;
+	x1: number;
+}
+
 interface Hit {
 	bar: Bar;
 	x: number;
@@ -73,6 +79,7 @@ export function TimelineView({ events }: { events: SessionEvent[] }) {
 	const [frameRef, frameW] = useElementWidth<HTMLDivElement>();
 	const canvasRef = useRef<HTMLCanvasElement>(null);
 	const [zoom, setZoom] = useState(1);
+	const [scrollX, setScrollX] = useState(0);
 	const [hover, setHover] = useState<Hit | null>(null);
 	const [measure, setMeasure] = useState<Range | null>(null);
 	const drag = useRef<{ x: number; moved: boolean } | null>(null);
@@ -108,9 +115,11 @@ export function TimelineView({ events }: { events: SessionEvent[] }) {
 		const axis = compressedAxis(intervals, { gapThresholdMs: IDLE_GAP_MS, gapWidthMs: gapMs });
 		const scale = plotW / Math.max(1, axis.total);
 		const px = (t: number) => LABEL_W + axis.toX(t) * scale;
-		const byLane = new Map<Lane, Bar[]>(LANES.map((l) => [l, []]));
-		for (const b of model.bars) byLane.get(b.lane)?.push(b);
-		for (const list of byLane.values()) list.sort((a, b) => a.start - b.start);
+		const byLane = new Map<Lane, PlacedBar[]>(LANES.map((l) => [l, []]));
+		for (const bar of [...model.bars].sort((a, b) => a.start - b.start)) {
+			const x0 = px(bar.start);
+			byLane.get(bar.lane)?.push({ bar, x0, x1: Math.max(x0 + MIN_BAR_PX, px(bar.end)) });
+		}
 		return { axis, scale, px, byLane, gapPx: gapMs * scale };
 	}, [model, plotW]);
 
@@ -131,10 +140,10 @@ export function TimelineView({ events }: { events: SessionEvent[] }) {
 		const ctx = canvas?.getContext("2d");
 		if (!canvas || !ctx || frameW === 0) return;
 		const dpr = window.devicePixelRatio || 1;
-		canvas.width = width * dpr;
+		canvas.width = frameW * dpr;
 		canvas.height = height * dpr;
-		ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-		ctx.clearRect(0, 0, width, height);
+		ctx.setTransform(dpr, 0, 0, dpr, -scrollX * dpr, 0);
+		const visible = (x0: number, x1: number) => x1 >= scrollX && x0 <= scrollX + frameW;
 		const muted = themeColor("--muted-foreground", "#a0a0a0");
 		const border = themeColor("--border", "#444");
 		const { px, axis, byLane } = layout;
@@ -146,6 +155,7 @@ export function TimelineView({ events }: { events: SessionEvent[] }) {
 		ctx.textAlign = "center";
 		ctx.textBaseline = "middle";
 		for (let x = LABEL_W + 40; x < width - 20; x += tickEvery) {
+			if (!visible(x - tickEvery, x + tickEvery)) continue;
 			const t = axis.fromX((x - LABEL_W) / layout.scale);
 			ctx.fillText(multiDay ? dayClock(t) : clock(t), x, AXIS_H / 2);
 		}
@@ -162,13 +172,12 @@ export function TimelineView({ events }: { events: SessionEvent[] }) {
 			ctx.lineTo(width, y + LANE_H + 0.5);
 			ctx.stroke();
 			ctx.globalAlpha = 1;
-			for (const b of byLane.get(lane) ?? []) {
-				const x0 = px(b.start);
-				const w = Math.max(MIN_BAR_PX, px(b.end) - x0);
+			for (const { bar: b, x0, x1 } of byLane.get(lane) ?? []) {
+				if (!visible(x0, x1)) continue;
 				const error = b.event.status === "error";
 				ctx.fillStyle = error ? STATUS.critical : colors[lane];
 				ctx.globalAlpha = hover && hover.bar !== b ? 0.55 : b.estimated ? 0.75 : 1;
-				ctx.fillRect(x0, y + 5, w, LANE_H - 10);
+				ctx.fillRect(x0, y + 5, x1 - x0, LANE_H - 10);
 			}
 			ctx.globalAlpha = 1;
 		});
@@ -230,7 +239,7 @@ export function TimelineView({ events }: { events: SessionEvent[] }) {
 			g.fillStyle = muted;
 			g.textAlign = "left";
 			g.fillText(label, 4, top + 10);
-			const max = Math.max(0, ...points.map((p) => p.value));
+			const max = points.reduce((m, p) => Math.max(m, p.value), 0);
 			if (max === 0) return;
 			g.fillText(format(max), 4, top + 24);
 			const y = (v: number) => top + STRIP_H - 4 - (v / max) * (STRIP_H - 12);
@@ -266,10 +275,14 @@ export function TimelineView({ events }: { events: SessionEvent[] }) {
 			formatTokens,
 			true,
 		);
-	}, [layout, model, width, height, frameW, colors, hover, lanesH, measure]);
+	}, [layout, model, width, height, frameW, colors, hover, lanesH, measure, scrollX]);
+
+	function contentX(e: React.MouseEvent<HTMLCanvasElement>): number {
+		return e.clientX - e.currentTarget.getBoundingClientRect().left + scrollX;
+	}
 
 	function timeAt(e: React.PointerEvent<HTMLCanvasElement>): number {
-		const x = e.clientX - e.currentTarget.getBoundingClientRect().left;
+		const x = contentX(e);
 		const ax = Math.min(layout.axis.total, Math.max(0, (x - LABEL_W) / layout.scale));
 		return layout.axis.fromX(ax);
 	}
@@ -281,7 +294,7 @@ export function TimelineView({ events }: { events: SessionEvent[] }) {
 
 	function hitTest(e: React.MouseEvent<HTMLCanvasElement>): Hit | null {
 		const rect = e.currentTarget.getBoundingClientRect();
-		const x = e.clientX - rect.left;
+		const x = contentX(e);
 		const y = e.clientY - rect.top;
 		const laneIndex = Math.floor((y - AXIS_H) / LANE_H);
 		const lane = LANES[laneIndex];
@@ -289,12 +302,10 @@ export function TimelineView({ events }: { events: SessionEvent[] }) {
 		const bars = layout.byLane.get(lane) ?? [];
 		let best: Bar | null = null;
 		let bestDist = 4;
-		for (const b of bars) {
-			const x0 = layout.px(b.start);
-			const x1 = Math.max(x0 + MIN_BAR_PX, layout.px(b.end));
+		for (const { bar, x0, x1 } of bars) {
 			const d = x < x0 ? x0 - x : x > x1 ? x - x1 : 0;
 			if (d < bestDist) {
-				best = b;
+				best = bar;
 				bestDist = d;
 				if (d === 0) break;
 			}
@@ -353,45 +364,51 @@ export function TimelineView({ events }: { events: SessionEvent[] }) {
 			) : (
 				<HoverStrip hit={hover} model={model} breaks={layout.axis.breaks.length} />
 			)}
-			<div ref={frameRef} className="relative overflow-x-auto rounded-b-lg border border-t-0">
-				<canvas
-					ref={canvasRef}
-					style={{ width, height }}
-					role="img"
-					aria-label={`Session timeline: ${model.bars.length} spans across You, Model, Read, Write, Exec, Other tools and Subagents, with cost and context strips. Arrow keys step through spans, Enter opens one in Chat.`}
-					onPointerDown={(e) => {
-						const x = e.clientX - e.currentTarget.getBoundingClientRect().left;
-						if (x < LABEL_W) return;
-						e.currentTarget.setPointerCapture(e.pointerId);
-						drag.current = { x, moved: false };
-					}}
-					onPointerMove={(e) => {
-						const d = drag.current;
-						const x = e.clientX - e.currentTarget.getBoundingClientRect().left;
-						if (d && (d.moved || Math.abs(x - d.x) > DRAG_THRESHOLD_PX)) {
-							const from = layout.axis.fromX(
-								Math.min(layout.axis.total, Math.max(0, (d.x - LABEL_W) / layout.scale)),
-							);
-							d.moved = true;
-							setHover(null);
-							setMeasure({ from, to: timeAt(e) });
-							return;
-						}
-						setHover(hitTest(e));
-					}}
-					onPointerUp={(e) => {
-						const d = drag.current;
-						drag.current = null;
-						if (d?.moved) return;
-						const bar = hitTest(e)?.bar;
-						if (bar) openInChat(bar);
-						else setMeasure(null);
-					}}
-					onPointerLeave={() => setHover(null)}
-					onKeyDown={onKey}
-					tabIndex={0}
-					className="cursor-crosshair touch-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-				/>
+			<div
+				ref={frameRef}
+				onScroll={(e) => setScrollX(e.currentTarget.scrollLeft)}
+				className="relative overflow-x-auto rounded-b-lg border border-t-0"
+			>
+				<div style={{ width }}>
+					<canvas
+						ref={canvasRef}
+						style={{ width: frameW, height }}
+						role="img"
+						aria-label={`Session timeline: ${model.bars.length} spans across You, Model, Read, Write, Exec, Other tools and Subagents, with cost and context strips. Arrow keys step through spans, Enter opens one in Chat.`}
+						onPointerDown={(e) => {
+							const x = contentX(e);
+							if (x < LABEL_W) return;
+							e.currentTarget.setPointerCapture(e.pointerId);
+							drag.current = { x, moved: false };
+						}}
+						onPointerMove={(e) => {
+							const d = drag.current;
+							const x = contentX(e);
+							if (d && (d.moved || Math.abs(x - d.x) > DRAG_THRESHOLD_PX)) {
+								const from = layout.axis.fromX(
+									Math.min(layout.axis.total, Math.max(0, (d.x - LABEL_W) / layout.scale)),
+								);
+								d.moved = true;
+								setHover(null);
+								setMeasure({ from, to: timeAt(e) });
+								return;
+							}
+							setHover(hitTest(e));
+						}}
+						onPointerUp={(e) => {
+							const d = drag.current;
+							drag.current = null;
+							if (d?.moved) return;
+							const bar = hitTest(e)?.bar;
+							if (bar) openInChat(bar);
+							else setMeasure(null);
+						}}
+						onPointerLeave={() => setHover(null)}
+						onKeyDown={onKey}
+						tabIndex={0}
+						className="sticky left-0 block cursor-crosshair touch-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+					/>
+				</div>
 			</div>
 		</div>
 	);

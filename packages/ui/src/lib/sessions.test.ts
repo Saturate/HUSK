@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
 	contextWindow,
+	formatAgo,
 	formatElapsed,
 	groupSessions,
 	isWorking,
@@ -116,5 +117,16 @@ describe("contextWindow", () => {
 		expect(contextWindow("claude-opus-5-5[1m]", 10)).toBe(1_000_000);
 		expect(contextWindow("claude-opus-5-5", 250_000)).toBe(1_000_000);
 		expect(contextWindow(null, 150_000)).toBe(200_000);
+	});
+});
+
+describe("short and negative durations", () => {
+	test("under a second shows milliseconds, and clock skew never shows a negative time", () => {
+		expect(formatElapsed(340)).toBe("340ms");
+		expect(formatElapsed(0)).toBe("0s");
+		expect(formatElapsed(-400)).toBe("0s");
+		expect(formatAgo(-400)).toBe("0s ago");
+		expect(formatAgo(340)).toBe("0s ago");
+		expect(formatAgo(61_000)).toBe("1m ago");
 	});
 });

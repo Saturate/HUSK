@@ -4,6 +4,7 @@ import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { useState } from "react";
 import { useParams, useSearchParams } from "react-router";
 import { api } from "../api";
+import { RefreshNotice } from "../components/refresh-notice";
 import { type Design, useDesign } from "../lib/design";
 import { cn } from "../lib/utils";
 import { ChatView } from "./session/chat-view";
@@ -115,7 +116,7 @@ function DetailBody({ traceId }: { traceId: string }) {
 	});
 
 	if (query.isLoading) return <DetailSkeleton />;
-	if (query.error || !query.data || !view || !first) {
+	if (!query.data || !view || !first) {
 		return (
 			<p className="text-sm text-destructive">
 				{query.error instanceof Error ? query.error.message : "Session not found."}
@@ -124,9 +125,20 @@ function DetailBody({ traceId }: { traceId: string }) {
 	}
 
 	const detail = query.data;
+	const show = (v: ViewDef) =>
+		setParams(
+			(prev) => {
+				const next = new URLSearchParams(prev);
+				if (v.id === first.id) next.delete("view");
+				else next.set("view", v.id);
+				return next;
+			},
+			{ replace: true },
+		);
 
 	return (
 		<>
+			{query.isRefetchError && <RefreshNotice />}
 			<SessionHeader detail={detail} />
 			<div role="tablist" aria-label="Session view" className="mb-4 flex gap-1 border-b">
 				{views.map((v) => (
@@ -134,18 +146,18 @@ function DetailBody({ traceId }: { traceId: string }) {
 						key={v.id}
 						type="button"
 						role="tab"
+						id={`session-tab-${v.id}`}
 						aria-selected={view.id === v.id}
-						onClick={() =>
-							setParams(
-								(prev) => {
-									const next = new URLSearchParams(prev);
-									if (v.id === first.id) next.delete("view");
-									else next.set("view", v.id);
-									return next;
-								},
-								{ replace: true },
-							)
-						}
+						aria-controls="session-view"
+						tabIndex={view.id === v.id ? 0 : -1}
+						onClick={() => show(v)}
+						onKeyDown={(e) => {
+							const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+							const next = views[(views.indexOf(v) + step + views.length) % views.length];
+							if (step === 0 || !next) return;
+							show(next);
+							document.getElementById(`session-tab-${next.id}`)?.focus();
+						}}
 						className={cn(
 							"-mb-px border-b-2 px-3 py-1.5 text-sm",
 							view.id === v.id
@@ -157,7 +169,9 @@ function DetailBody({ traceId }: { traceId: string }) {
 					</button>
 				))}
 			</div>
-			{view.render({ traceId, detail })}
+			<div id="session-view" role="tabpanel" aria-labelledby={`session-tab-${view.id}`}>
+				{view.render({ traceId, detail })}
+			</div>
 		</>
 	);
 }

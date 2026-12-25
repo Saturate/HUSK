@@ -33,6 +33,14 @@ function resetOf(r: RateLimit): number | null {
 	return r.resets_at ? Date.parse(r.resets_at) : null;
 }
 
+/** History is cached longer and can lag behind the newest known limit. */
+export function withLatest(history: RateLimit[], limit: RateLimit): RateLimit[] {
+	const last = history[history.length - 1];
+	return last && Date.parse(last.observed_at) >= Date.parse(limit.observed_at)
+		? history
+		: [...history, limit];
+}
+
 /** Current state, burn rate and projection for one agent and window; samples oldest first. */
 export function usageSummary(samples: RateLimit[], now: number): UsageSummary | null {
 	const latest = samples[samples.length - 1];

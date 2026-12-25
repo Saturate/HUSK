@@ -25,8 +25,10 @@ export function sessionDurationMs(row: {
 	return Math.max(0, Date.parse(end) - Date.parse(row.started_at));
 }
 
-/** Wall-clock length in its two largest units: 42s, 12m, 1h 05m, 2d 3h. */
+/** Wall-clock length in its two largest units: 340ms, 42s, 12m, 1h 05m, 2d 3h. */
 export function formatElapsed(ms: number): string {
+	if (ms <= 0) return "0s";
+	if (ms < 1000) return `${Math.max(1, Math.round(ms))}ms`;
 	const s = Math.floor(ms / 1000);
 	if (s < 60) return `${s}s`;
 	const m = Math.floor(s / 60);
@@ -34,6 +36,11 @@ export function formatElapsed(ms: number): string {
 	const h = Math.floor(m / 60);
 	if (h < 24) return `${h}h ${String(m % 60).padStart(2, "0")}m`;
 	return `${Math.floor(h / 24)}d ${h % 24}h`;
+}
+
+/** Time since something happened, in whole seconds, never negative. */
+export function formatAgo(ms: number): string {
+	return `${formatElapsed(Math.floor(ms / 1000) * 1000)} ago`;
 }
 
 /** Activity this recent means the agent is still working (the live board uses the same rule). */

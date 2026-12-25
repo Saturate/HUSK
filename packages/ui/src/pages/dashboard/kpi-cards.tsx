@@ -25,7 +25,16 @@ export function KpiCards({
 	rows,
 	start,
 	days,
-}: { rows: DailyBreakdownRow[]; start: string; days: number }) {
+}: { rows: DailyBreakdownRow[] | null; start: string; days: number }) {
+	if (!rows) {
+		return (
+			<div aria-busy="true" className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+				{["Cost", "Sessions", "Tokens in / out", "Cache read / write"].map((label) => (
+					<StatCard key={label} label={label} value="..." subtitle="Loading" />
+				))}
+			</div>
+		);
+	}
 	const { current, previous } = splitPeriods(rows, start);
 	const now = totals(current);
 	const before = totals(previous);

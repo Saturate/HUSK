@@ -14,6 +14,7 @@ export default defineConfig({
 		proxy: {
 			"/api": "http://localhost:3000",
 			"/health": "http://localhost:3000",
+			"/telemetry": "http://localhost:3000",
 			"/setup": {
 				target: "http://localhost:3000",
 				bypass(req) {

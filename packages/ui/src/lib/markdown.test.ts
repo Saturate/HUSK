@@ -49,3 +49,38 @@ describe("parseInline", () => {
 		]);
 	});
 });
+
+describe("line breaks other than \\n", () => {
+	test.each(["\r", "\u2028", "\u2029"])("end a heading without hanging the parser (%j)", (br) => {
+		expect(parseMarkdown(`# Heading${br}more`)).toEqual([
+			{ type: "heading", level: 1, children: [{ type: "text", text: "Heading" }] },
+			{ type: "paragraph", children: [{ type: "text", text: "more" }] },
+		]);
+	});
+
+	test("any mix of control characters and line starts terminates", () => {
+		const parts = ["#", "# ", " ", "\t", "\r", "\n", "\v", "\f", "\u0085", "\u00a0", "\u2028"];
+		parts.push("\u2029", "\ufeff", "\0", ">", "- ", "1. ", "|", "|--|", "```", "~~~", "---", "a");
+		let seed = 7;
+		const next = () => {
+			seed = (seed * 1103515245 + 12345) % 2147483648;
+			return parts[Math.floor((seed / 2147483648) * parts.length)] ?? "";
+		};
+		for (let i = 0; i < 5000; i++) {
+			const text = Array.from({ length: 12 }, next).join("");
+			expect(parseMarkdown(text).length).toBeLessThanOrEqual(text.length);
+		}
+	});
+});
+
+describe("very long lines", () => {
+	test.each([
+		["open brackets", "[".repeat(100_000)],
+		["blanks where a table rule could start", `a|b\n${" ".repeat(100_000)}x`],
+		["blanks after a table rule", `a|b\n--${" ".repeat(100_000)}x`],
+	])("%s parse without backtracking over the whole line", (_, text) => {
+		const started = performance.now();
+		parseMarkdown(text);
+		expect(performance.now() - started).toBeLessThan(500);
+	});
+});

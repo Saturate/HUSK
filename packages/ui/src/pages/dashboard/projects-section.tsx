@@ -12,7 +12,7 @@ const SHOWN = 12;
 
 export function ProjectsSection({ from }: { from: string }) {
 	const mode = useColorMode();
-	const { data, isLoading } = useQuery({
+	const { data, isLoading, isLoadingError } = useQuery({
 		queryKey: ["telemetry", "projects", from],
 		queryFn: () => api.getTelemetryProjects(from),
 	});
@@ -22,6 +22,8 @@ export function ProjectsSection({ from }: { from: string }) {
 			<SectionHeader title="Cost by project" />
 			{isLoading ? (
 				<p className="text-sm text-muted-foreground">Loading...</p>
+			) : isLoadingError ? (
+				<p className="text-sm text-destructive">Could not load project costs.</p>
 			) : (
 				<ShareRows
 					rows={ranked.slice(0, SHOWN).map(({ item: p, value, share }) => ({

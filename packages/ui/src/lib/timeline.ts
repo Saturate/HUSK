@@ -169,28 +169,34 @@ export function compressedAxis(
 		x += e - s;
 	});
 
+	function firstSegment(reaches: (seg: Segment) => boolean): Segment | undefined {
+		let lo = 0;
+		let hi = segments.length;
+		while (lo < hi) {
+			const mid = (lo + hi) >> 1;
+			const seg = segments[mid];
+			if (seg && reaches(seg)) hi = mid;
+			else lo = mid + 1;
+		}
+		return segments[lo];
+	}
+
 	function toX(t: number): number {
 		const first = segments[0];
 		if (!first || t <= first.from) return t - origin;
-		for (const seg of segments) {
-			if (t <= seg.to) {
-				const span = seg.to - seg.from;
-				return seg.x + (span === 0 ? 0 : ((t - seg.from) / span) * seg.width);
-			}
-		}
-		return x + (t - (merged[merged.length - 1]?.[1] ?? origin));
+		const seg = firstSegment((s) => t <= s.to);
+		if (!seg) return x + (t - (merged[merged.length - 1]?.[1] ?? origin));
+		const span = seg.to - seg.from;
+		return seg.x + (span === 0 ? 0 : ((t - seg.from) / span) * seg.width);
 	}
 
 	function fromX(px: number): number {
 		const first = segments[0];
 		if (!first || px <= 0) return origin + px;
-		for (const seg of segments) {
-			if (px <= seg.x + seg.width) {
-				const f = seg.width === 0 ? 0 : (px - seg.x) / seg.width;
-				return seg.from + f * (seg.to - seg.from);
-			}
-		}
-		return (merged[merged.length - 1]?.[1] ?? origin) + (px - x);
+		const seg = firstSegment((s) => px <= s.x + s.width);
+		if (!seg) return (merged[merged.length - 1]?.[1] ?? origin) + (px - x);
+		const f = seg.width === 0 ? 0 : (px - seg.x) / seg.width;
+		return seg.from + f * (seg.to - seg.from);
 	}
 
 	return { origin, toX, fromX, total: x, breaks };

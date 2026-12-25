@@ -50,7 +50,13 @@ export function FlameView({ traceId, events }: { traceId: string; events: Sessio
 		moved: boolean;
 	} | null>(null);
 
-	useEffect(() => setView({ from: 0, to: Math.max(1, total) }), [total]);
+	const shownTotal = useRef(1);
+	useEffect(() => {
+		const was = shownTotal.current;
+		const now = Math.max(1, total);
+		shownTotal.current = now;
+		setView((v) => ((v.from === 0 && v.to >= was) || v.to > now ? { from: 0, to: now } : v));
+	}, [total]);
 
 	const rowH = Math.max(MIN_ROW_H, Math.min(MAX_ROW_H, MAX_MAIN_H / Math.max(1, layout.rowCount)));
 	const mainH = Math.min(MAX_MAIN_H, layout.rowCount * rowH) + AXIS_H;

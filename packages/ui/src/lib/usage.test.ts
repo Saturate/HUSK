@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { RateLimit } from "@husk/contracts";
-import { usageSummary } from "./usage";
+import { usageSummary, withLatest } from "./usage";
 
 const H = 3_600_000;
 const RESET = Date.parse("2026-12-02T15:00:00Z");
@@ -61,5 +61,25 @@ describe("usageSummary", () => {
 
 	test("no samples gives nothing", () => {
 		expect(usageSummary([], Date.now())).toBeNull();
+	});
+});
+
+describe("withLatest", () => {
+	const at = (min: number, used_percent: number): RateLimit => ({
+		agent: "codex",
+		window: "seven_day",
+		used_percent,
+		resets_at: null,
+		used_usd: null,
+		limit_usd: null,
+		observed_at: new Date(Date.UTC(2026, 11, 1, 0, min)).toISOString(),
+	});
+
+	test("a limit newer than the history becomes its last sample", () => {
+		expect(withLatest([at(0, 10)], at(5, 90)).map((r) => r.used_percent)).toEqual([10, 90]);
+	});
+
+	test("a limit already in the history is not repeated", () => {
+		expect(withLatest([at(0, 10), at(5, 90)], at(5, 90))).toHaveLength(2);
 	});
 });

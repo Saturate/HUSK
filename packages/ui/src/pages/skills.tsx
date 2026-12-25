@@ -147,7 +147,7 @@ export function SkillsPage() {
 			/>
 			{query.isLoading ? (
 				<p className="text-sm text-muted-foreground">Loading skills...</p>
-			) : query.isError ? (
+			) : query.isLoadingError ? (
 				<p className="text-sm text-destructive">Could not load skills.</p>
 			) : shown.length === 0 ? (
 				<EmptyState

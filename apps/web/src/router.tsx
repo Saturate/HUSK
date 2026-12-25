@@ -12,6 +12,7 @@ import { WebSourcesPage } from "@/pages/sources";
 import { WebTracingPage } from "@/pages/tracing";
 import { UsersPage } from "@/pages/users";
 import { AuthError, SetupRequiredError } from "@husk/ui/api";
+import { RouteErrorBoundary } from "@husk/ui/components/error-boundary";
 import { DesignProvider } from "@husk/ui/lib/design";
 import { DashboardPage } from "@husk/ui/pages/dashboard";
 import { GraphPage } from "@husk/ui/pages/graph";
@@ -66,7 +67,9 @@ export function App() {
 									<Route
 										element={
 											<AppLayout>
-												<Outlet />
+												<RouteErrorBoundary>
+													<Outlet />
+												</RouteErrorBoundary>
 											</AppLayout>
 										}
 									>

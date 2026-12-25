@@ -22,7 +22,7 @@ export type Block =
 	| { type: "rule" };
 
 const INLINE =
-	/(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\[[^\]\n]+\]\(https?:\/\/[^)\s]+\))|(\*[^*\s][^*\n]*\*)|(\b_[^_\n]+_\b)/;
+	/(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\[[^[\]\n]+\]\(https?:\/\/[^)\s]+\))|(\*[^*\s][^*\n]*\*)|(\b_[^_\n]+_\b)/;
 
 export function parseInline(text: string): Inline[] {
 	const out: Inline[] = [];
@@ -59,11 +59,11 @@ function cells(line: string): string[] {
 		.map((c) => c.trim());
 }
 
-const TABLE_RULE = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
+const TABLE_RULE = /^\s*(\|\s*)?:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*(\|\s*)?$/;
 const LIST_ITEM = /^\s*([-*+]|\d+[.)])\s+(.*)$/;
 
 export function parseMarkdown(source: string): Block[] {
-	const lines = source.replace(/\r\n/g, "\n").split("\n");
+	const lines = source.split(/\r\n|[\r\n\u2028\u2029]/);
 	const blocks: Block[] = [];
 	let i = 0;
 	while (i < lines.length) {
@@ -141,12 +141,13 @@ export function parseMarkdown(source: string): Block[] {
 		while (i < lines.length) {
 			const l = lines[i] ?? "";
 			if (
-				l.trim() === "" ||
-				/^(#{1,6})\s/.test(l) ||
-				/^\s*(```|~~~)/.test(l) ||
-				LIST_ITEM.test(l) ||
-				l.startsWith(">") ||
-				(l.includes("|") && TABLE_RULE.test(lines[i + 1] ?? ""))
+				para.length > 0 &&
+				(l.trim() === "" ||
+					/^(#{1,6})\s/.test(l) ||
+					/^\s*(```|~~~)/.test(l) ||
+					LIST_ITEM.test(l) ||
+					l.startsWith(">") ||
+					(l.includes("|") && TABLE_RULE.test(lines[i + 1] ?? "")))
 			) {
 				break;
 			}

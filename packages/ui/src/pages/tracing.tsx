@@ -1,7 +1,7 @@
 import type { SessionRow } from "@husk/contracts";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Bot, ChevronLeft, ChevronRight, Minimize2, Search, TriangleAlert } from "lucide-react";
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { api } from "../api";
 import { EmptyState } from "../components/empty-state";
@@ -74,15 +74,6 @@ function groupLabel(by: SessionGrouping, key: string): string {
 	return key;
 }
 
-function useDebounced<T>(value: T, ms: number): T {
-	const [debounced, setDebounced] = useState(value);
-	useEffect(() => {
-		const id = setTimeout(() => setDebounced(value), ms);
-		return () => clearTimeout(id);
-	}, [value, ms]);
-	return debounced;
-}
-
 export function TracingPage({ canSeeAll = false }: { canSeeAll?: boolean }) {
 	const mode = useColorMode();
 	const [searchParams, setSearchParams] = useSearchParams();
@@ -95,23 +86,37 @@ export function TracingPage({ canSeeAll = false }: { canSeeAll?: boolean }) {
 	const statusFilter = searchParams.get("status") ?? ALL;
 	const allUsers = canSeeAll && searchParams.get("all") === "1";
 
-	const [search, setSearch] = useState(searchParams.get("q") ?? "");
-	const q = useDebounced(search.trim(), SEARCH_DEBOUNCE_MS);
+	const q = searchParams.get("q") ?? "";
+	const [search, setSearch] = useState(q);
+	const writtenQ = useRef(q);
 	const [page, setPage] = useState(0);
 	const from = useMemo(() => rangeStart(range), [range]);
 
 	useEffect(() => {
-		setSearchParams(
-			(prev) => {
-				const next = new URLSearchParams(prev);
-				if (q) next.set("q", q);
-				else next.delete("q");
-				return next;
-			},
-			{ replace: true },
-		);
+		if (q === writtenQ.current) return;
+		writtenQ.current = q;
+		setSearch(q);
 		setPage(0);
-	}, [q, setSearchParams]);
+	}, [q]);
+
+	useEffect(() => {
+		const typed = search.trim();
+		if (typed === q) return;
+		const id = setTimeout(() => {
+			writtenQ.current = typed;
+			setSearchParams(
+				(prev) => {
+					const next = new URLSearchParams(prev);
+					if (typed) next.set("q", typed);
+					else next.delete("q");
+					return next;
+				},
+				{ replace: true },
+			);
+			setPage(0);
+		}, SEARCH_DEBOUNCE_MS);
+		return () => clearTimeout(id);
+	}, [search, q, setSearchParams]);
 
 	const sessionsQuery = useQuery({
 		queryKey: ["sessions", from, projectFilter, agentFilter, statusFilter, q, allUsers, page],
@@ -131,8 +136,8 @@ export function TracingPage({ canSeeAll = false }: { canSeeAll?: boolean }) {
 	});
 
 	const projectsQuery = useQuery({
-		queryKey: ["telemetry", "projects-list"],
-		queryFn: () => api.getTelemetryProjects(),
+		queryKey: ["telemetry", "projects-list", allUsers],
+		queryFn: () => api.getTelemetryProjects(undefined, undefined, allUsers),
 	});
 	const agentsQuery = useQuery({
 		queryKey: ["telemetry", "agents", allUsers],
@@ -238,7 +243,7 @@ export function TracingPage({ canSeeAll = false }: { canSeeAll?: boolean }) {
 
 			{sessionsQuery.isLoading ? (
 				<p className="text-sm text-muted-foreground">Loading sessions...</p>
-			) : sessionsQuery.isError ? (
+			) : sessionsQuery.isLoadingError ? (
 				<p className="text-sm text-destructive">Could not load sessions.</p>
 			) : sessions.length === 0 ? (
 				<EmptyState

@@ -107,7 +107,7 @@ export function SourcesPage({ canSeeAll = false }: { canSeeAll?: boolean }) {
 
 			{query.isLoading ? (
 				<p className="text-sm text-muted-foreground">Loading sources...</p>
-			) : query.error ? (
+			) : query.isLoadingError ? (
 				<p className="text-sm text-destructive">
 					{query.error instanceof Error ? query.error.message : "Could not load sources."}
 				</p>

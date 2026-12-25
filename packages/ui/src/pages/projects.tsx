@@ -188,7 +188,9 @@ export function ProjectsPage() {
 									key={row.id}
 									className="cursor-pointer"
 									onClick={() =>
-										navigate(`/tracing?project=${encodeURIComponent(row.getValue("project"))}`)
+										navigate(
+											`/tracing?project=${encodeURIComponent(row.getValue("project"))}&range=all`,
+										)
 									}
 								>
 									{row.getVisibleCells().map((cell) => (

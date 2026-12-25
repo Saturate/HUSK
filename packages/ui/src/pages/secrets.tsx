@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ShieldAlert } from "lucide-react";
 import { Link } from "react-router";
+import { ApiError } from "../api";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import {
@@ -44,8 +45,7 @@ async function fetchCachedFindings(): Promise<ScanResult> {
 		credentials: "same-origin",
 		headers: { "Content-Type": "application/json" },
 	});
-	if (res.status === 401) throw new Error("Unauthorized");
-	if (!res.ok) throw new Error("Failed to load findings");
+	if (!res.ok) throw new ApiError(res.status, "Failed to load findings");
 	return res.json();
 }
 
@@ -112,7 +112,9 @@ export function SecretsPage() {
 
 			{cachedQuery.isLoading ? (
 				<p className="text-sm text-muted-foreground">Scanning traces...</p>
-			) : cachedQuery.isError ? (
+			) : cachedQuery.error instanceof ApiError && cachedQuery.error.status === 403 ? (
+				<p className="text-sm text-muted-foreground">Only admins can see secret scans.</p>
+			) : cachedQuery.isLoadingError ? (
 				<p className="text-sm text-destructive">Scan failed. Is the server running?</p>
 			) : data ? (
 				<>

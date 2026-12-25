@@ -102,7 +102,7 @@ export function AppSidebar() {
 					<SidebarItem icon={Cpu} to="/models" label="Models" />
 					<SidebarItem icon={GraduationCap} to="/skills" label="Skills" />
 					<SidebarItem icon={DatabaseZap} to="/sources" label="Sources" />
-					<SidebarItem icon={ShieldAlert} to="/secrets" label="Secrets" />
+					{isAdmin && <SidebarItem icon={ShieldAlert} to="/secrets" label="Secrets" />}
 				</SidebarGroup>
 
 				<SidebarGroup label="Memory">

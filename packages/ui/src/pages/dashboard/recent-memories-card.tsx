@@ -18,7 +18,7 @@ import {
 import { relativeTime } from "../../lib/utils";
 
 export function RecentMemoriesCard() {
-	const { data, isLoading } = useQuery({
+	const { data, isLoading, isLoadingError } = useQuery({
 		queryKey: ["memories", "recent"],
 		queryFn: () => api.listMemories({ limit: 5 }),
 	});
@@ -34,7 +34,9 @@ export function RecentMemoriesCard() {
 				<CardDescription>Last 5 memories stored across all projects.</CardDescription>
 			</CardHeader>
 			<CardContent className="px-0 pb-2">
-				{memories.length === 0 ? (
+				{isLoadingError ? (
+					<p className="px-4 pb-4 text-sm text-destructive">Could not load memories.</p>
+				) : memories.length === 0 ? (
 					<p className="px-4 pb-4 text-sm text-muted-foreground">No memories yet.</p>
 				) : (
 					<Table>

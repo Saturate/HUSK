@@ -37,6 +37,12 @@ export class SetupRequiredError extends ApiError {
 	}
 }
 
+function textField(body: unknown, name: string): string | null {
+	if (typeof body !== "object" || body === null) return null;
+	const value: unknown = Reflect.get(body, name);
+	return typeof value === "string" ? value : null;
+}
+
 type FetchImpl = (path: string, init: RequestInit) => Promise<Response>;
 
 let fetchImpl: FetchImpl = (path, init) => fetch(path, init);
@@ -62,7 +68,11 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 	});
 
 	if (res.status === 401) throw new AuthError();
-	if (res.status === 503) throw new SetupRequiredError();
+	if (res.status === 503) {
+		const body: unknown = await res.json().catch(() => null);
+		if (textField(body, "code") === "setup_required") throw new SetupRequiredError();
+		throw new ApiError(503, textField(body, "error") ?? "The server is busy. Try again shortly.");
+	}
 
 	const data = await res.json();
 
@@ -623,8 +633,9 @@ export const api = {
 		return request<TelemetryOverview>("/telemetry/stats/overview");
 	},
 
-	getTelemetryProjects(from?: string, to?: string) {
+	getTelemetryProjects(from?: string, to?: string, allUsers = false) {
 		const params = new URLSearchParams();
+		if (allUsers) params.set("all", "1");
 		if (from) params.set("from", from);
 		if (to) params.set("to", to);
 		const qs = params.toString();

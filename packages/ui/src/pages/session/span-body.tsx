@@ -1,13 +1,35 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../../api";
+import { SpanDetailPanel } from "../../components/span-detail-panel";
 
-/** Full input and output of one span, loaded when it is opened. */
-export function SpanBody({ traceId, spanId }: { traceId: string; spanId: string }) {
-	const { data, isLoading, error } = useQuery({
+interface SpanRef {
+	traceId: string;
+	spanId: string;
+}
+
+function useSessionSpan({ traceId, spanId }: SpanRef) {
+	return useQuery({
 		queryKey: ["session-span", traceId, spanId],
 		queryFn: () => api.getSessionSpan(traceId, spanId),
 		staleTime: Number.POSITIVE_INFINITY,
 	});
+}
+
+/** Everything recorded for one span: times, ids, token split, input, output and attributes. */
+export function SpanDetails(ref: SpanRef) {
+	const { data, isLoading } = useSessionSpan(ref);
+	if (isLoading) return <p className="px-3 py-2 text-xs text-muted-foreground">Loading...</p>;
+	if (!data) return <p className="px-3 py-2 text-xs text-destructive">Could not load this span.</p>;
+	return (
+		<div className="max-w-3xl px-3 py-3">
+			<SpanDetailPanel span={data} />
+		</div>
+	);
+}
+
+/** Full input and output of one span, loaded when it is opened. */
+export function SpanBody(ref: SpanRef) {
+	const { data, isLoading, error } = useSessionSpan(ref);
 	if (isLoading) return <p className="px-3 py-2 text-xs text-muted-foreground">Loading...</p>;
 	if (error || !data) {
 		return <p className="px-3 py-2 text-xs text-destructive">Could not load this call.</p>;

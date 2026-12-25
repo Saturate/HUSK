@@ -51,17 +51,17 @@ const LONG_TEXT = 1200;
 
 interface ChatActions {
 	traceId: string;
-	toggle: (key: string) => void;
+	setOpen: (key: string, open: boolean) => void;
 }
 
 interface OpenState {
-	open: Set<string>;
+	chosen: Map<string, boolean>;
 	forced: string[];
 }
 
 const ActionsContext = createContext<ChatActions | null>(null);
 const QueryContext = createContext("");
-const OpenContext = createContext<OpenState>({ open: new Set(), forced: [] });
+const OpenContext = createContext<OpenState>({ chosen: new Map(), forced: [] });
 
 function useActions(): ChatActions {
 	const value = useContext(ActionsContext);
@@ -70,9 +70,10 @@ function useActions(): ChatActions {
 }
 
 function useIsOpen(key: string): [boolean, () => void] {
-	const { open, forced } = useContext(OpenContext);
-	const { toggle } = useActions();
-	return [open.has(key) || forced.includes(key), () => toggle(key)];
+	const { chosen, forced } = useContext(OpenContext);
+	const { setOpen } = useActions();
+	const isOpen = chosen.get(key) ?? forced.includes(key);
+	return [isOpen, () => setOpen(key, !isOpen)];
 }
 
 const CURRENT_MATCH = [
@@ -600,7 +601,8 @@ export function ChatView({ traceId, events }: { traceId: string; events: Session
 	const exchanges = useMemo(() => buildConversation(events), [events]);
 	const [query, setQuery] = useState("");
 	const [index, setIndex] = useState(0);
-	const [open, setOpen] = useState<Set<string>>(new Set());
+	const [chosen, setChosen] = useState<Map<string, boolean>>(new Map());
+	const [jumps, setJumps] = useState(0);
 	const inputRef = useRef<HTMLInputElement>(null);
 	const deferredQuery = useDeferredValue(query);
 	const matches = useMemo(() => findMatches(exchanges, deferredQuery), [exchanges, deferredQuery]);
@@ -609,6 +611,7 @@ export function ChatView({ traceId, events }: { traceId: string; events: Session
 	const jumpTo = useCallback(
 		(spanId: string) => {
 			setQuery("");
+			setJumps((n) => n + 1);
 			setParams(
 				(prev) => {
 					const next = new URLSearchParams(prev);
@@ -623,19 +626,24 @@ export function ChatView({ traceId, events }: { traceId: string; events: Session
 	const jumpId = params.get("span");
 	const jump = useMemo(() => (jumpId ? locateSpan(exchanges, jumpId) : null), [exchanges, jumpId]);
 	const current = searchHit ?? jump;
-	const toggle = useCallback(
-		(key: string) =>
-			setOpen((prev) => {
-				const next = new Set(prev);
-				if (next.has(key)) next.delete(key);
-				else next.add(key);
-				return next;
-			}),
+	const setOpen = useCallback(
+		(key: string, open: boolean) => setChosen((prev) => new Map(prev).set(key, open)),
 		[],
 	);
-	const actions = useMemo(() => ({ traceId, toggle }), [traceId, toggle]);
+	const actions = useMemo(() => ({ traceId, setOpen }), [traceId, setOpen]);
 	const forced = current?.containers;
-	const openState = useMemo(() => ({ open, forced: forced ?? [] }), [open, forced]);
+	const openState = useMemo(() => ({ chosen, forced: forced ?? [] }), [chosen, forced]);
+	const targetId = current?.spanId;
+	const fromSearch = searchHit !== null;
+	const target = useMemo(
+		() => (targetId ? { spanId: targetId, fromSearch, visit: fromSearch ? index : jumps } : null),
+		[targetId, fromSearch, index, jumps],
+	);
+	const [shownTarget, setShownTarget] = useState(target);
+	if (target !== shownTarget) {
+		setShownTarget(target);
+		setChosen((prev) => new Map([...prev].filter(([key, open]) => open || !forced?.includes(key))));
+	}
 
 	useEffect(() => {
 		function onKey(e: KeyboardEvent) {
@@ -650,12 +658,12 @@ export function ChatView({ traceId, events }: { traceId: string; events: Session
 	}, []);
 
 	useEffect(() => {
-		if (!current) return;
+		if (!target) return;
 		let marked: Element | null = null;
-		const behavior = current === searchHit ? "smooth" : "auto";
+		const behavior = target.fromSearch ? "smooth" : "auto";
 		let settle = 0;
 		const id = requestAnimationFrame(() => {
-			marked = document.querySelector(`[data-span-id="${CSS.escape(current.spanId)}"]`);
+			marked = document.querySelector(`[data-span-id="${CSS.escape(target.spanId)}"]`);
 			marked?.classList.add(...CURRENT_MATCH);
 			marked?.scrollIntoView({ block: "center", behavior });
 			settle = requestAnimationFrame(() => marked?.scrollIntoView({ block: "center", behavior }));
@@ -665,7 +673,7 @@ export function ChatView({ traceId, events }: { traceId: string; events: Session
 			cancelAnimationFrame(settle);
 			marked?.classList.remove(...CURRENT_MATCH);
 		};
-	}, [current, searchHit]);
+	}, [target]);
 
 	const bottomRef = useRef<HTMLDivElement>(null);
 	const topRef = useRef<HTMLDivElement>(null);

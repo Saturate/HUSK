@@ -63,13 +63,13 @@ export function DashboardPage() {
 				}
 			/>
 
-			{breakdown.isError ? (
+			{breakdown.isLoadingError ? (
 				<p className="mb-8 text-sm text-destructive">Could not load totals.</p>
 			) : (
-				<KpiCards rows={rows} start={start} days={days} />
+				<KpiCards rows={breakdown.data ?? null} start={start} days={days} />
 			)}
 			<DailyCostSection days={days} />
-			<TokenCharts rows={current} from={start} to={to} />
+			{breakdown.data && <TokenCharts rows={current} from={start} to={to} />}
 			<div className="mb-8 grid gap-6 lg:grid-cols-2">
 				<ProjectsSection from={start} />
 				<ModelsSection from={start} />
@@ -79,6 +79,8 @@ export function DashboardPage() {
 				<SectionHeader title="Tool usage" />
 				{toolsQuery.isLoading ? (
 					<p className="text-sm text-muted-foreground">Loading...</p>
+				) : toolsQuery.isLoadingError ? (
+					<p className="text-sm text-destructive">Could not load tool usage.</p>
 				) : (toolsQuery.data?.length ?? 0) === 0 ? (
 					<EmptyState className="py-8" title="No tool calls in this range" />
 				) : (

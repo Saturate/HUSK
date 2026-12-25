@@ -8,7 +8,7 @@ import { formatElapsed } from "../../lib/sessions";
 import { type Bar, timelineModel } from "../../lib/timeline";
 import { cn } from "../../lib/utils";
 import { STATUS } from "../../lib/viz/palette";
-import { SpanBody } from "./span-body";
+import { SpanDetails } from "./span-body";
 
 function kindLabel(e: SessionEvent): string {
 	return e.kind === "prompt" && isHarnessText(e.text ?? "") ? "harness" : e.kind;
@@ -38,7 +38,7 @@ function Row({ node, depth, bars, traceId }: RowProps) {
 	const tokens = (e.input_tokens ?? 0) + (e.output_tokens ?? 0);
 	const cost = subtreeCost(node);
 	const hasKids = node.children.length > 0;
-	const canOpen = e.kind === "tool";
+	const text = label(e);
 	return (
 		<>
 			<div className="grid grid-cols-[minmax(0,1fr)_5rem_5rem_5rem] items-center border-b text-xs last:border-b-0 hover:bg-muted/40">
@@ -65,17 +65,17 @@ function Row({ node, depth, bars, traceId }: RowProps) {
 					)}
 					<span className="w-16 shrink-0 text-muted-foreground">{kindLabel(e)}</span>
 					{e.tool_name && <span className="shrink-0 font-medium">{e.tool_name}</span>}
-					{canOpen ? (
-						<button
-							type="button"
-							onClick={() => setDetails(!details)}
-							className="min-w-0 truncate text-left font-mono text-muted-foreground hover:text-foreground"
-						>
-							{label(e)}
-						</button>
-					) : (
-						<span className="min-w-0 truncate">{label(e)}</span>
-					)}
+					<button
+						type="button"
+						aria-expanded={details}
+						onClick={() => setDetails(!details)}
+						className={cn(
+							"min-w-0 truncate text-left hover:underline",
+							e.kind === "tool" && "font-mono text-muted-foreground hover:text-foreground",
+						)}
+					>
+						{text || "Details"}
+					</button>
 					{hasKids && (
 						<span className="shrink-0 text-muted-foreground">({node.children.length})</span>
 					)}
@@ -102,7 +102,7 @@ function Row({ node, depth, bars, traceId }: RowProps) {
 			</div>
 			{details && (
 				<div className="border-b" style={{ paddingLeft: depth * 16 + 32 }}>
-					<SpanBody traceId={traceId} spanId={e.span_id} />
+					<SpanDetails traceId={traceId} spanId={e.span_id} />
 				</div>
 			)}
 			{open &&

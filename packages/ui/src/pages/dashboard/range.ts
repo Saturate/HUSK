@@ -2,7 +2,7 @@ export const DASHBOARD_RANGES = { "7d": 7, "30d": 30, "90d": 90 } as const;
 export type DashboardRange = keyof typeof DASHBOARD_RANGES;
 
 export function isDashboardRange(v: string | null): v is DashboardRange {
-	return v !== null && v in DASHBOARD_RANGES;
+	return Object.keys(DASHBOARD_RANGES).some((range) => range === v);
 }
 
 /** UTC calendar day `offsetDays` before today, as the server's daily rows use. */

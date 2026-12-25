@@ -11,7 +11,7 @@ import { agentLabel, rateWindowLabel } from "../lib/agents";
 import { useDesign } from "../lib/design";
 import { formatCost } from "../lib/format";
 import { formatElapsed } from "../lib/sessions";
-import { type UsageSummary, usageSummary } from "../lib/usage";
+import { type UsageSummary, usageSummary, withLatest } from "../lib/usage";
 import { cn, relativeTime } from "../lib/utils";
 import { AGENT_ORDER, STATUS, seriesColors, useColorMode } from "../lib/viz/palette";
 
@@ -87,7 +87,7 @@ function WindowCard({
 }) {
 	const { design } = useDesign();
 	const now = Date.now();
-	const u = usageSummary(samples.length > 0 ? samples : [limit], now);
+	const u = usageSummary(withLatest(samples, limit), now);
 	if (!u) return null;
 	const Line = design === "july" ? CanvasUsageLine : SvgUsageLine;
 	const tone = leftColor(u.leftPercent);
@@ -183,6 +183,7 @@ export function UsagePage() {
 		queries: limits.map((l) => ({
 			queryKey: ["rate-limit-history", l.agent, l.window, fromIso],
 			queryFn: () => api.getRateLimitHistory(l.agent, l.window, new Date(from).toISOString()),
+			refetchInterval: 60_000,
 		})),
 	});
 	const agents = [
@@ -207,7 +208,7 @@ export function UsagePage() {
 			/>
 			{latest.isLoading ? (
 				<p className="text-sm text-muted-foreground">Loading...</p>
-			) : latest.isError ? (
+			) : latest.isLoadingError ? (
 				<p className="text-sm text-destructive">Could not load usage limits.</p>
 			) : (
 				<div className="space-y-8">

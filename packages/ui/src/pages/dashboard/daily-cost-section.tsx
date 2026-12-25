@@ -41,7 +41,7 @@ export function DailyCostSection({ days }: { days: number }) {
 	const from = isoDay(days - 1);
 	const to = isoDay(0);
 
-	const { data, isLoading, error } = useQuery({
+	const { data, isLoading, isLoadingError } = useQuery({
 		queryKey: ["telemetry", "daily-breakdown", by, from],
 		queryFn: () => api.getDailyBreakdown(by, from),
 	});
@@ -84,7 +84,7 @@ export function DailyCostSection({ days }: { days: number }) {
 			/>
 			{isLoading ? (
 				<p className="text-sm text-muted-foreground">Loading...</p>
-			) : error ? (
+			) : isLoadingError ? (
 				<p className="text-sm text-destructive">Could not load daily cost.</p>
 			) : (
 				<ChartFrame

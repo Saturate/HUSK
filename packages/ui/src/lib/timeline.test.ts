@@ -140,3 +140,33 @@ describe("summarizeRange", () => {
 		expect(summarizeRange(model, T0 + 20_000, T0 + 40_000).turns).toBe(1);
 	});
 });
+
+describe("compressedAxis on long sessions", () => {
+	test("places times the same as a plain scan would, gaps and edges included", () => {
+		const intervals = Array.from({ length: 400 }, (_, i): [number, number] => {
+			const start = i * 1000 + (i > 200 ? 5_000_000 : 0);
+			return [start, start + (i % 3 === 0 ? 0 : 400)];
+		});
+		const axis = compressedAxis(intervals, { gapThresholdMs: 300_000, gapWidthMs: 60_000 });
+		let last = Number.NEGATIVE_INFINITY;
+		for (const [start, end] of intervals) {
+			for (const t of [start, end]) {
+				expect(axis.toX(t)).toBeGreaterThanOrEqual(last);
+				expect(axis.fromX(axis.toX(t))).toBeCloseTo(t, 3);
+				last = axis.toX(t);
+			}
+		}
+		expect(last).toBe(axis.total);
+	});
+
+	test("60,000 bars are placed in well under a second", () => {
+		const intervals = Array.from({ length: 60_000 }, (_, i): [number, number] => [
+			i * 10_000,
+			i * 10_000 + 4000,
+		]);
+		const axis = compressedAxis(intervals, { gapThresholdMs: 300_000, gapWidthMs: 60_000 });
+		const started = performance.now();
+		for (const [start, end] of intervals) axis.toX(start) + axis.toX(end);
+		expect(performance.now() - started).toBeLessThan(500);
+	});
+});

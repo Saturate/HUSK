@@ -32,10 +32,11 @@ export function SpanDetailPanel({ span }: { span: SpanRow }) {
 		span.cache_read_tokens != null ||
 		span.cache_create_tokens != null;
 
-	let parsedAttrs: Record<string, unknown> | null = null;
+	let parsedAttrs: object | null = null;
 	if (span.attributes) {
 		try {
-			parsedAttrs = JSON.parse(span.attributes) as Record<string, unknown>;
+			const value: unknown = JSON.parse(span.attributes);
+			if (typeof value === "object" && value !== null) parsedAttrs = value;
 		} catch {
 			// malformed JSON
 		}
@@ -127,6 +128,15 @@ export function SpanDetailPanel({ span }: { span: SpanRow }) {
 					<h4 className="text-sm font-medium mb-2">Input</h4>
 					<pre className="rounded-lg bg-muted p-3 font-mono text-sm whitespace-pre-wrap break-all overflow-x-auto max-h-64 overflow-y-auto">
 						{span.input_summary}
+					</pre>
+				</div>
+			)}
+
+			{span.output_summary && (
+				<div>
+					<h4 className="text-sm font-medium mb-2">Output</h4>
+					<pre className="rounded-lg bg-muted p-3 font-mono text-sm whitespace-pre-wrap break-all overflow-x-auto max-h-64 overflow-y-auto">
+						{span.output_summary}
 					</pre>
 				</div>
 			)}

@@ -8,7 +8,7 @@ import { ShareRows } from "./share-rows";
 
 export function ModelsSection({ from }: { from: string }) {
 	const mode = useColorMode();
-	const { data, isLoading } = useQuery({
+	const { data, isLoading, isLoadingError } = useQuery({
 		queryKey: ["telemetry", "models", from],
 		queryFn: () => api.getTelemetryModels(from),
 	});
@@ -17,6 +17,8 @@ export function ModelsSection({ from }: { from: string }) {
 			<SectionHeader title="Model share of cost" />
 			{isLoading ? (
 				<p className="text-sm text-muted-foreground">Loading...</p>
+			) : isLoadingError ? (
+				<p className="text-sm text-destructive">Could not load model share.</p>
 			) : (
 				<ShareRows
 					rows={shares(data ?? [], (m) => m.total_cost_usd).map(({ item: m, value, share }) => ({

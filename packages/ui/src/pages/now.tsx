@@ -4,11 +4,12 @@ import { TriangleAlert } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { Link } from "react-router";
 import { api } from "../api";
+import { RefreshNotice } from "../components/refresh-notice";
 import { agentLabel } from "../lib/agents";
 import { formatCost, formatTokens } from "../lib/format";
 import { boardHeadline, byOldestWait, stopwatch, waitTint } from "../lib/live";
 import { isHarnessText, promptLine } from "../lib/prompt-text";
-import { contextWindow, formatElapsed } from "../lib/sessions";
+import { contextWindow, formatAgo } from "../lib/sessions";
 import { cn, relativeTime } from "../lib/utils";
 import { AGENT_ORDER, STATUS, seriesColors, useColorMode } from "../lib/viz/palette";
 
@@ -180,7 +181,7 @@ function WorkingCard({
 					<Meta session={s} agentColor={agentColor} />
 				</div>
 				<span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
-					{formatElapsed(now - Date.parse(s.last_activity_at))} ago
+					{formatAgo(now - Date.parse(s.last_activity_at))}
 				</span>
 			</div>
 			<SessionLink session={s} className="line-clamp-2" />
@@ -255,7 +256,7 @@ export function NowPage() {
 	const agentColors = seriesColors([...AGENT_ORDER], mode);
 	const colorOf = (s: LiveSession) => agentColors[s.agent_type ?? ""] ?? UNKNOWN_AGENT;
 	const now = useClock();
-	const { data, isLoading, error } = useQuery({
+	const { data, isLoading, isLoadingError, isRefetchError } = useQuery({
 		queryKey: ["live"],
 		queryFn: () => api.getLive(),
 		refetchInterval: REFRESH_MS,
@@ -284,7 +285,7 @@ export function NowPage() {
 						Updates every {REFRESH_MS / 1000}s · read only, HUSK does not control agents
 					</span>
 				</div>
-				{!isLoading && !error && (
+				{data && (
 					<h2 className="text-3xl font-semibold tracking-tight" aria-live="polite">
 						{headline.count !== null && (
 							<span className="font-mono tabular-nums" style={{ color: LANES.needs_you.color }}>
@@ -294,10 +295,11 @@ export function NowPage() {
 						{headline.text}
 					</h2>
 				)}
+				{isRefetchError && <RefreshNotice />}
 			</header>
 			{isLoading ? (
 				<p className="text-sm text-muted-foreground">Loading...</p>
-			) : error ? (
+			) : isLoadingError ? (
 				<p className="text-sm text-destructive">Could not load live sessions.</p>
 			) : (
 				<>
