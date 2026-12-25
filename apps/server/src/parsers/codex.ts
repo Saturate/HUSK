@@ -42,6 +42,7 @@ const tokenCount = z.looseObject({
 });
 const tokenRecord = z.looseObject({
 	response_id: z.string(),
+	model: z.string().optional(),
 	usage: z.looseObject({
 		input_tokens: count,
 		cached_input_tokens: count,
@@ -170,7 +171,7 @@ export const parseCodex: EventParser = async (events, { provider, apiKeyId }) =>
 					name: "turn",
 					startedAt: ts,
 					endedAt: ts,
-					model: modelByFile.get(event.file) ?? null,
+					model: rec.data.model ?? modelByFile.get(event.file) ?? null,
 					// OpenAI counts cached tokens inside input_tokens.
 					inputTokens: Math.max((u.input_tokens ?? 0) - cached, 0),
 					outputTokens: u.output_tokens ?? 0,

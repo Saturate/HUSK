@@ -153,6 +153,18 @@ describe("Codex rollout parser", () => {
 		expect(parentOf("call_2")).toBe(deterministicSpanId(traceId, "turn", "resp_2"));
 	});
 
+	test("the model comes from the usage record when its turn_context came in an earlier batch", async () => {
+		await send([
+			line(7, "token_usage_record", {
+				response_id: "resp_1",
+				model: "gpt-6.2-sol",
+				usage: { input_tokens: 10, output_tokens: 1 },
+			}),
+		]);
+		const [turn] = await telemetry.getSpansForTrace(traceId, "turn");
+		expect(turn?.model).toBe("gpt-6.2-sol");
+	});
+
 	test("builds a trace with turns, tools and the user's prompt", async () => {
 		expect((await send()).status).toBe(200);
 
