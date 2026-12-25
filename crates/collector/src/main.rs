@@ -47,6 +47,12 @@ enum Command {
     Status,
     /// Record a Claude Code usage sample (JSON on stdin) for the daemon to ship
     RecordUsage,
+    /// Print what recent sessions in this folder's project ended with
+    Context {
+        /// The session asking, left out of the answer
+        #[arg(long)]
+        session_id: Option<String>,
+    },
     /// Show (as JSON) or apply the changes that point Claude Code's OTel
     /// export at this collector
     ClaudeSettings {
@@ -169,6 +175,12 @@ async fn run(cli: Cli) -> Result<()> {
             daemon::run(&cfg, opts, shutdown_signal()).await?;
         }
         Command::Status => status::print(&cfg, &srcs).await?,
+        Command::Context { session_id } => {
+            let cwd = std::env::current_dir()?;
+            let text =
+                husk_collector::session_context::fetch(&cfg, &cwd, session_id.as_deref()).await?;
+            print!("{text}");
+        }
         Command::RecordUsage | Command::ClaudeSettings { .. } => {
             unreachable!("handled before the runtime starts")
         }

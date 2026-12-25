@@ -1,59 +1,32 @@
 ---
 title: Claude Code Plugin
-description: Session hooks and skills for Claude Code.
+description: Usage limits, recent-session context and skills for Claude Code.
 ---
 
-The Claude Code plugin adds session lifecycle hooks and user-invocable skills on top of the [MCP tools](/docs/mcp-tools).
+The Claude Code plugin works with [husk-collector](/docs/macos-app) and adds skills on top of the [MCP tools](/docs/mcp-tools). It is a Claude Code mod: no shell hooks and no changes to your status line.
 
 ## Installation
 
-```bash
-claude plugin add /path/to/HUSK/plugins/claude-code
+Install husk-collector first (`npx @huskai/cli init` or the macOS app), then in Claude Code:
+
+```
+/plugin install husk --marketplace Saturate/HUSK
 ```
 
-Or copy the `plugins/claude-code/` directory into your project manually.
+## What it does
 
-## Configuration
+- **Records usage limits.** When the 5-hour or weekly limit moves, or the session cost changes, the plugin hands the figures to the collector, and the Usage page shows them. Limits are only reported on Claude subscriptions.
+- **Tells Claude how recent sessions ended.** A new session starts with the last reply from up to three recent sessions in the same project, from any agent HUSK collects. Projects the collector excludes get nothing. On a machine with managed settings, Claude Code can skip this part and says so when it does; turn the option off there.
 
-The plugin needs `HUSK_URL` and `HUSK_KEY` environment variables. The easiest way to set them up is with the CLI:
+The plugin calls `husk-collector`, so it never reads your API key. The key needs the `memory` scope for recent sessions. If a call fails, you see one message with the reason and the session carries on.
 
-```bash
-npx @huskai/cli init
-```
+## Options
 
-This writes credentials to `~/.husk/credentials.json` and sets the env vars in your shell profile. The `/husk-init` skill can also do this interactively from within Claude Code.
-
-## Hooks
-
-### SessionStart
-
-Runs when a Claude Code session begins.
-
-1. Checks if HUSK is reachable via `GET /health`
-2. If not, attempts to start it with `npx husk`
-
-### PostToolUse / UserPromptSubmit / Stop
-
-Observation hooks that stream session activity to HUSK in real time. Each hook fires `observation.sh`, which:
-
-1. Reads hook JSON from stdin and resolves credentials (env vars or `~/.husk/credentials.json`)
-2. POSTs to `/hooks/observation` with session ID, event type, tool name, and a content snippet
-3. Checks the `uncompressed_count` in the response
-4. When count reaches the compression threshold (default 20), returns `additionalContext` telling the LLM to run the `compress_session` prompt
-
-This enables **client-side compression** — the LLM summarizes its own observations without needing a server-side LLM. See [Compression modes](/docs/configuration#compression-modes).
-
-### SessionEnd
-
-Runs when a session ends (or errors). Receives session event JSON on stdin, notifies the server via `/hooks/session-end`, and POSTs a summary to `/ingest` with:
-
-- `session_id`, `cwd`, `session_end_reason`
-- `git_remote` (auto-detected from the working directory)
-- `scope: "session"`
-
-Credentials are resolved from env vars or `~/.husk/credentials.json`.
-
-This creates a session memory so you can pick up where you left off next time.
+| Option | Default | |
+|---|---|---|
+| Collector path | `~/.husk/bin/husk-collector` | |
+| HUSK home | `~/.husk` | The folder the running collector uses |
+| Recent sessions | on | Turn off to start sessions without that context |
 
 ## Skills
 
@@ -88,8 +61,6 @@ Save a memory to HUSK. Automatically determines the right scope (session, projec
 | Capability | MCP | Plugin |
 |---|---|---|
 | Search & remember | ✅ | ✅ (also via skills) |
-| Observation streaming | ❌ | ✅ |
-| Client-side compression | ❌ | ✅ |
-| Session auto-ingest | ❌ | ✅ |
-| Auto-start server | ❌ | ✅ |
+| Usage limits | ❌ | ✅ |
+| Recent sessions at start | ❌ | ✅ |
 | Setup wizard | ❌ | ✅ |

@@ -9,6 +9,7 @@ const MEASURE = {
 	cost: { usd: 1.25 },
 };
 const OPTIONS = { collector_path: "/bin/husk-collector", husk_home: "/husk" };
+const BASE_BLOCK = { name: "currentDate", text: "today" };
 
 function ran(exitCode: number, stdout: string, stderr = "") {
 	return {
@@ -51,3 +52,48 @@ test("nothing is recorded without limits or when only the context moved", async 
 	await $.session.measure({ ...MEASURE, rateLimits: [], changed: ["cost"] });
 	expect(runs).toBe(0);
 });
+
+test(
+	"recent sessions join the context, the current one excluded",
+	{ options: OPTIONS },
+	async ($, on) => {
+		let argv: readonly string[] = [];
+		on("session.id", () => ({ value: "s1" }));
+		on("prompt.context", (_, e) => ({ blocks: e.blocks }));
+		on("process.run", (_, e) => {
+			argv = e.argv;
+			return ran(0, "## Fix login\n");
+		});
+		const { blocks } = await $.prompt.context({ blocks: [BASE_BLOCK] });
+		expect(argv).toEqual(["/bin/husk-collector", "context", "--session-id", "s1"]);
+		expect(blocks).toEqual([BASE_BLOCK, { name: "huskRecentSessions", text: "## Fix login" }]);
+	},
+);
+
+test(
+	"a failing collector leaves the context as it was and says so once",
+	{ options: OPTIONS },
+	async ($, on) => {
+		const toasts: string[] = [];
+		on("session.id", () => ({ value: "s1" }));
+		on("prompt.context", (_, e) => ({ blocks: e.blocks }));
+		on("process.run", () => ran(1, "", "server unreachable"));
+		on("ui.toast", (_, e) => {
+			toasts.push(e.text);
+			return { value: undefined };
+		});
+		for (let i = 0; i < 2; i++) {
+			expect((await $.prompt.context({ blocks: [BASE_BLOCK] })).blocks).toEqual([BASE_BLOCK]);
+		}
+		expect(toasts).toEqual(["HUSK: recent sessions not loaded: server unreachable"]);
+	},
+);
+
+test(
+	"recent sessions can be turned off",
+	{ options: { ...OPTIONS, recent_sessions: false } },
+	async ($, on) => {
+		on("prompt.context", (_, e) => ({ blocks: e.blocks }));
+		expect((await $.prompt.context({ blocks: [BASE_BLOCK] })).blocks).toEqual([BASE_BLOCK]);
+	},
+);

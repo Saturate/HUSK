@@ -65,4 +65,19 @@ export const register: Register = (on, options) => {
 		}
 		return result;
 	});
+
+	if (options.recent_sessions === false) return;
+
+	on("prompt.context", async ($, e, next) => {
+		const result = await next(e);
+		try {
+			const args = ["context", "--session-id", await $.session.id()];
+			const text = (await runCollector($, options, args)).trim();
+			if (!text) return result;
+			return { ...result, blocks: [...result.blocks, { name: "huskRecentSessions", text }] };
+		} catch (error) {
+			reportOnce($, "recent sessions not loaded", error);
+			return result;
+		}
+	});
 };

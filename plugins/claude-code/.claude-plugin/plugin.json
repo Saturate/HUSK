@@ -1,7 +1,7 @@
 {
 	"name": "husk",
 	"version": "0.1.0",
-	"description": "Records usage limits in HUSK",
+	"description": "Records usage limits in HUSK and tells Claude how recent sessions in the project ended",
 	"author": { "name": "Allan Kimmer Jensen" },
 	"license": "MIT",
 	"userConfig": {
@@ -16,6 +16,12 @@
 			"title": "HUSK home",
 			"description": "Folder the running collector uses. Empty means ~/.husk",
 			"default": ""
+		},
+		"recent_sessions": {
+			"type": "boolean",
+			"title": "Recent sessions",
+			"description": "Give Claude the last replies of recent sessions in the same project",
+			"default": true
 		}
 	}
 }

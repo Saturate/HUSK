@@ -16,7 +16,9 @@ import { handleEventsIngest } from "./ingest-events.js";
 import { deriveLiveState } from "./live-state.js";
 import { latestRateLimits, rateLimitHistory } from "./rate-limits.js";
 import { getCachedFindings, scanLogFiles, scanRecentTraces, scanTrace } from "./secret-scanner.js";
+import { recentSessionContext } from "./session-context.js";
 import { listSources } from "./sources-summary.js";
+import { traceIdForSession } from "./span-ids.js";
 import { type TelemetryProvider, getTelemetryProviderOrNull } from "./telemetry.js";
 import { compressTraceIfReady } from "./trace-compression-listener.js";
 import { type TraceAccess, canWriteTrace, traceAccess } from "./trace-ownership.js";
@@ -250,6 +252,20 @@ ingestApi.post("/spans/:spanId/end", async (c) => {
 	for (const traceId of ownTraceIds) await provider.updateSpan(traceId, spanId, updates);
 
 	return c.json({ ok: true });
+});
+
+telemetryApi.get("/session-context", keyWithScope("memory"), async (c) => {
+	const provider = getTelemetryProviderOrNull();
+	if (!provider) return c.json({ error: "Telemetry not configured" }, 503);
+	const project = c.req.query("project");
+	if (!project) return c.json({ error: "project is required" }, 400);
+	const sessionId = c.req.query("session_id");
+	const context = await recentSessionContext(provider, {
+		project,
+		apiKeyIds: userKeyIds(c.get("apiKey").user_id),
+		excludeTraceId: sessionId ? traceIdForSession(sessionId) : undefined,
+	});
+	return c.json({ context });
 });
 
 // --- Query endpoints (JWT auth, used by frontend) ---

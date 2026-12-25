@@ -8,6 +8,7 @@ pub mod daemon;
 pub mod locations;
 pub mod project;
 pub mod relay;
+pub mod session_context;
 pub mod ship;
 pub mod sources;
 pub mod status;

@@ -10,11 +10,13 @@ HUSK's MCP server gives any compatible client access to the full tool suite — 
 | Feature | MCP only | + Claude Code plugin | + OpenCode plugin |
 |---|---|---|---|
 | Core tools (search, remember, graph…) | ✅ | ✅ | ✅ |
-| Observation streaming | ❌ | ✅ | ✅ |
-| Client-side compression | ❌ | ✅ | ✅ |
+| Usage limits | ❌ | ✅ | ❌ |
+| Recent sessions at start | ❌ | ✅ | ❌ |
+| Observation streaming | ❌ | ❌ (the collector reads transcripts) | ✅ |
+| Client-side compression | ❌ | ❌ | ✅ |
 | Auto MCP registration | ❌ | ❌ | ✅ |
-| Session tracking (auto-ingest) | ❌ | ✅ | ✅ |
-| Auto-start server | ❌ | ✅ | ✅ |
+| Session tracking (auto-ingest) | ❌ | ❌ (the collector does this) | ✅ |
+| Auto-start server | ❌ | ❌ | ✅ |
 | File edit tracking | ❌ | ❌ | ✅ |
 | Shell env injection | ❌ | ❌ | ✅ |
 | Setup wizard skill | ❌ | ✅ | ❌ (use CLI) |
@@ -23,9 +25,9 @@ HUSK's MCP server gives any compatible client access to the full tool suite — 
 
 If you only want to **search and store memories**, MCP alone is enough — just add the server to your client's MCP config ([see Connecting](/docs/connecting)).
 
-Install a plugin when you want **automatic session tracking**: the plugin records what you worked on and (for OpenCode) which files you touched, so you can resume context across sessions without manually calling `remember`.
+Install the Claude Code plugin to record usage limits and start each session knowing how the last ones ended. Install the OpenCode plugin to stream observations and track which files you touched.
 
 ## Available plugins
 
-- [Claude Code](/docs/plugins/claude-code) — hooks + skills for Claude Code
+- [Claude Code](/docs/plugins/claude-code) — usage limits, recent-session context and skills for Claude Code
 - [OpenCode](/docs/plugins/opencode) — hooks for OpenCode with file-edit tracking (`@huskai/opencode`)
