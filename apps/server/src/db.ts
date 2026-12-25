@@ -1,6 +1,7 @@
 import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
+import { migrateRateLimitKeys } from "./rate-limit-keys.js";
 
 let db: Database;
 
@@ -324,6 +325,17 @@ export function initDb(path?: string): Database {
 		db.run("CREATE UNIQUE INDEX IF NOT EXISTS idx_spans_trace_span ON spans(trace_id, span_id)");
 	}
 
+	db.run(
+		"CREATE INDEX IF NOT EXISTS idx_spans_activity ON spans(trace_id, started_at, ended_at, kind, status, input_tokens, cache_read_tokens, cache_create_tokens)",
+	);
+	db.run(
+		"CREATE INDEX IF NOT EXISTS idx_spans_unparented ON spans(trace_id, started_at) WHERE parent_span_id IS NULL AND kind IN ('tool', 'reply')",
+	);
+
+	const addMissingZoneToEndTimes =
+		"UPDATE traces SET ended_at = replace(ended_at, ' ', 'T') || 'Z' WHERE ended_at LIKE '____-__-__ __:__:__'";
+	db.run(addMissingZoneToEndTimes);
+
 	// Migration: add compression tracking to traces
 	const traceCols = db.query<{ name: string }, []>("PRAGMA table_info(traces)").all();
 	if (!traceCols.some((c) => c.name === "summary")) {
@@ -436,6 +448,8 @@ export function initDb(path?: string): Database {
 	db.run(
 		"CREATE INDEX IF NOT EXISTS idx_rate_limit_samples_latest ON rate_limit_samples(api_key_id, agent, window, observed_at)",
 	);
+
+	migrateRateLimitKeys(db);
 
 	// Raw OTel metric data points (lines changed, commits, active time, ...).
 	// dedupe_key makes replayed export batches a no-op.

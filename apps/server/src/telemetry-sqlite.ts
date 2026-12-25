@@ -1,10 +1,9 @@
-import { getDb } from "./db.js";
+import { deleteTracesOfKeys, getDb } from "./db.js";
 import { SESSION_EVENT_COLUMNS, type SessionEventRow, toSessionEvent } from "./session-events.js";
 import {
 	SESSION_STATS_COLUMNS,
 	type SessionStatsRow,
 	type TraceTimes,
-	escapeLike,
 	toSessionStats,
 } from "./session-stats.js";
 import { type UpsertSpanParams, mergeSpan } from "./span-merge.js";
@@ -30,6 +29,7 @@ import type {
 	TraceQueryOpts,
 	TraceRow,
 	TraceTotals,
+	UnparentedSpan,
 } from "./telemetry.js";
 import { idleCutoff } from "./telemetry.js";
 
@@ -56,6 +56,21 @@ const BREAKDOWN_COLUMN: Record<BreakdownDimension, string> = {
 	model: "model",
 	project: "project",
 };
+
+/**
+ * 1 for the row to use per request_id / tool_use_id: rows written before
+ * deterministic span IDs share these keys with their merged counterparts.
+ * Prefers the merged row (it has attributes.sources).
+ */
+const COPY_RANK = `ROW_NUMBER() OVER (
+	PARTITION BY kind, COALESCE(
+		CASE kind
+			WHEN 'turn' THEN NULLIF(json_extract(attributes, '$.request_id'), '')
+			WHEN 'tool' THEN NULLIF(json_extract(attributes, '$.tool_use_id'), '')
+		END,
+		span_id)
+	ORDER BY (json_extract(attributes, '$.sources') IS NOT NULL) DESC, started_at
+)`;
 
 const TITLE_RANK: Record<TitleSource, number> = { custom: 3, ai: 2, prompt: 1 };
 
@@ -96,7 +111,7 @@ export class SqliteTelemetryProvider implements TelemetryProvider {
 		db.query(
 			`UPDATE traces SET
 				status = 'ended',
-				ended_at = datetime('now'),
+				ended_at = ?,
 				total_input_tokens = COALESCE(?, total_input_tokens),
 				total_output_tokens = COALESCE(?, total_output_tokens),
 				total_cache_read_tokens = COALESCE(?, total_cache_read_tokens),
@@ -107,6 +122,7 @@ export class SqliteTelemetryProvider implements TelemetryProvider {
 				total_tool_failures = COALESCE(?, total_tool_failures)
 			 WHERE trace_id = ?`,
 		).run(
+			new Date().toISOString(),
 			totals.totalInputTokens ?? null,
 			totals.totalOutputTokens ?? null,
 			totals.totalCacheReadTokens ?? null,
@@ -396,7 +412,12 @@ export class SqliteTelemetryProvider implements TelemetryProvider {
 		const rows = db
 			.query<SessionEventRow, [string]>(
 				`SELECT ${SESSION_EVENT_COLUMNS} FROM spans
-				 WHERE trace_id = ? AND kind != 'notification' ORDER BY started_at ASC, rowid ASC`,
+				 WHERE rowid IN (
+					SELECT id FROM (
+						SELECT rowid AS id, ${COPY_RANK} AS copy FROM spans
+						WHERE trace_id = ? AND kind != 'notification'
+					) WHERE copy = 1
+				 ) ORDER BY started_at ASC, rowid ASC`,
 			)
 			.all(traceId);
 		const notes = db
@@ -407,14 +428,27 @@ export class SqliteTelemetryProvider implements TelemetryProvider {
 		return { events: rows.map(toSessionEvent), notificationCount: notes?.n ?? 0 };
 	}
 
-	async recentEvents(traceId: string, limit: number): Promise<SessionEvent[]> {
+	async recentEvents(traceIds: string[], limit: number): Promise<Map<string, SessionEvent[]>> {
+		const newest = getDb().query<SessionEventRow, [string, number]>(
+			`SELECT ${SESSION_EVENT_COLUMNS} FROM spans
+			 WHERE trace_id = ? AND kind != 'notification' ORDER BY started_at DESC, rowid DESC LIMIT ?`,
+		);
+		return new Map(traceIds.map((id) => [id, newest.all(id, limit).map(toSessionEvent)]));
+	}
+
+	async unparentedSpans(traceId: string, until: string): Promise<UnparentedSpan[]> {
 		return getDb()
-			.query<SessionEventRow, [string, number]>(
-				`SELECT ${SESSION_EVENT_COLUMNS} FROM spans
-				 WHERE trace_id = ? AND kind != 'notification' ORDER BY started_at DESC, rowid DESC LIMIT ?`,
+			.query<UnparentedSpan, [string, string]>(
+				`SELECT span_id, kind, name, started_at FROM spans
+				 WHERE trace_id = ? AND started_at <= ?
+				   AND parent_span_id IS NULL AND kind IN ('tool', 'reply')
+				 ORDER BY started_at`,
 			)
-			.all(traceId, limit)
-			.map(toSessionEvent);
+			.all(traceId, until);
+	}
+
+	async deleteTraces(apiKeyIds: string[]): Promise<void> {
+		deleteTracesOfKeys(apiKeyIds);
 	}
 
 	async getSpan(traceId: string, spanId: string): Promise<SpanRow | null> {
@@ -435,23 +469,12 @@ export class SqliteTelemetryProvider implements TelemetryProvider {
 	}
 
 	async recomputeTraceTotals(traceId: string): Promise<void> {
-		// One row per request_id / tool_use_id: rows written before deterministic
-		// span IDs share these keys with their merged counterparts. Prefer the
-		// merged row (it has attributes.sources).
 		getDb()
 			.query(
 				`WITH ranked AS (
 					SELECT kind, status, model, started_at, input_tokens, output_tokens,
 						cache_read_tokens, cache_create_tokens, cost_usd,
-						ROW_NUMBER() OVER (
-							PARTITION BY kind, COALESCE(
-								CASE kind
-									WHEN 'turn' THEN NULLIF(json_extract(attributes, '$.request_id'), '')
-									WHEN 'tool' THEN NULLIF(json_extract(attributes, '$.tool_use_id'), '')
-								END,
-								span_id)
-							ORDER BY (json_extract(attributes, '$.sources') IS NOT NULL) DESC, started_at
-						) AS rn
+						${COPY_RANK} AS rn
 					FROM spans WHERE trace_id = $t AND kind IN ('turn', 'tool')
 				),
 				s AS (SELECT * FROM ranked WHERE rn = 1)
@@ -544,9 +567,9 @@ export class SqliteTelemetryProvider implements TelemetryProvider {
 			params.push(opts.touchedSince, opts.touchedSince);
 		}
 		if (opts.q) {
-			const like = `%${escapeLike(opts.q.toLowerCase())}%`;
-			conditions.push("(LOWER(title) LIKE ? ESCAPE '\\' OR LOWER(project) LIKE ? ESCAPE '\\')");
-			params.push(like, like);
+			const matches = this.tracesMatchingInAnyAlphabet(opts.q);
+			conditions.push("trace_id IN (SELECT value FROM json_each(?))");
+			params.push(JSON.stringify(matches));
 		}
 
 		const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
@@ -559,6 +582,17 @@ export class SqliteTelemetryProvider implements TelemetryProvider {
 				`SELECT * FROM traces ${where} ORDER BY started_at DESC LIMIT ? OFFSET ?`,
 			)
 			.all(...params);
+	}
+
+	private tracesMatchingInAnyAlphabet(text: string): string[] {
+		const wanted = text.toLowerCase();
+		return getDb()
+			.query<{ trace_id: string; title: string | null; project: string | null }, []>(
+				"SELECT trace_id, title, project FROM traces WHERE title IS NOT NULL OR project IS NOT NULL",
+			)
+			.all()
+			.filter((t) => [t.title, t.project].some((name) => name?.toLowerCase().includes(wanted)))
+			.map((t) => t.trace_id);
 	}
 
 	async getSpansForTrace(traceId: string, kind?: SpanKind): Promise<SpanRow[]> {

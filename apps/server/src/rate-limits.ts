@@ -1,5 +1,6 @@
 import type { RateLimit } from "@husk/contracts";
 import { getDb } from "./db.js";
+import { rateLimitKey } from "./rate-limit-keys.js";
 
 /**
  * Subscription usage windows the tools report: Claude Code through its
@@ -28,9 +29,10 @@ export function windowForMinutes(minutes: number): RateLimitWindow {
 }
 
 export function recordRateLimit(s: RateLimitSample): void {
-	const dedupeKey = new Bun.CryptoHasher("sha256")
-		.update([s.apiKeyId, s.agent, s.sessionId ?? "", s.window, s.observedAt].join("\u0000"))
-		.digest("hex");
+	const owner = getDb()
+		.query<{ user_id: string }, [string]>("SELECT user_id FROM api_keys WHERE id = ?")
+		.get(s.apiKeyId);
+	const dedupeKey = rateLimitKey({ ...s, ownerId: owner?.user_id ?? s.apiKeyId });
 	getDb()
 		.query(
 			`INSERT OR IGNORE INTO rate_limit_samples
@@ -73,7 +75,7 @@ export function latestRateLimits(userId: string): RateLimit[] {
 
 const HISTORY_LIMIT = 5000;
 
-/** Samples of one agent and window across a user's keys, oldest first. */
+/** The newest samples of one agent and window across a user's keys, oldest first. */
 export function rateLimitHistory(
 	userId: string,
 	agent: string,
@@ -82,12 +84,14 @@ export function rateLimitHistory(
 ): RateLimit[] {
 	return getDb()
 		.query<RateLimit, [string, string, string, string, number]>(
-			`SELECT r.agent, r.window, r.used_percent, r.resets_at, r.used_usd, r.limit_usd, r.observed_at
-			 FROM rate_limit_samples r
-			 JOIN api_keys k ON k.id = r.api_key_id
-			 WHERE k.user_id = ? AND r.agent = ? AND r.window = ? AND r.observed_at >= ?
-			 ORDER BY r.observed_at ASC
-			 LIMIT ?`,
+			`SELECT * FROM (
+				SELECT r.agent, r.window, r.used_percent, r.resets_at, r.used_usd, r.limit_usd, r.observed_at
+				FROM rate_limit_samples r
+				JOIN api_keys k ON k.id = r.api_key_id
+				WHERE k.user_id = ? AND r.agent = ? AND r.window = ? AND r.observed_at >= ?
+				ORDER BY r.observed_at DESC
+				LIMIT ?
+			 ) ORDER BY observed_at ASC`,
 		)
 		.all(userId, agent, window, from ?? "", HISTORY_LIMIT);
 }

@@ -23,6 +23,7 @@ import type {
 	TraceQueryOpts,
 	TraceRow,
 	TraceTotals,
+	UnparentedSpan,
 } from "./telemetry.js";
 
 const log = getLogger(["husk", "telemetry-otlp"]);
@@ -190,8 +191,16 @@ export class OtlpTelemetryProvider implements TelemetryProvider {
 		return this.sqlite.sessionEvents(traceId);
 	}
 
-	recentEvents(traceId: string, limit: number): Promise<SessionEvent[]> {
-		return this.sqlite.recentEvents(traceId, limit);
+	recentEvents(traceIds: string[], limit: number): Promise<Map<string, SessionEvent[]>> {
+		return this.sqlite.recentEvents(traceIds, limit);
+	}
+
+	unparentedSpans(traceId: string, until: string): Promise<UnparentedSpan[]> {
+		return this.sqlite.unparentedSpans(traceId, until);
+	}
+
+	deleteTraces(apiKeyIds: string[]): Promise<void> {
+		return this.sqlite.deleteTraces(apiKeyIds);
 	}
 
 	getSpan(traceId: string, spanId: string): Promise<SpanRow | null> {

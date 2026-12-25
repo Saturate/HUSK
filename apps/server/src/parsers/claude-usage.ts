@@ -62,5 +62,5 @@ export const parseClaudeUsage: EventParser = async (events, { apiKeyId }) => {
 			});
 		}
 	}
-	return { spans: 0, traces: 0 };
+	return { spans: 0, traces: 0, rejected: 0 };
 };

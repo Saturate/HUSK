@@ -73,6 +73,7 @@ export const parsePi: EventParser = async (events, { provider, apiKeyId }) => {
 	const touched = new Set<string>();
 	let spans = 0;
 	let failed = 0;
+	let rejected = 0;
 
 	const upsert = async (params: Omit<UpsertSpanParams, "source">) => {
 		await provider.upsertSpan({ ...params, source: "transcript" });
@@ -95,7 +96,10 @@ export const parsePi: EventParser = async (events, { provider, apiKeyId }) => {
 				const existing = await provider.getTrace(traceId);
 				allowed.set(traceId, !existing || canWriteTrace(existing, apiKeyId));
 			}
-			if (!allowed.get(traceId)) continue;
+			if (!allowed.get(traceId)) {
+				rejected++;
+				continue;
+			}
 
 			const trace = await provider.ensureTrace({
 				traceId,
@@ -108,6 +112,7 @@ export const parsePi: EventParser = async (events, { provider, apiKeyId }) => {
 			// Re-check: another user may have created the trace between the two calls.
 			if (!canWriteTrace(trace, apiKeyId)) {
 				allowed.set(traceId, false);
+				rejected++;
 				continue;
 			}
 			touched.add(traceId);
@@ -237,5 +242,5 @@ export const parsePi: EventParser = async (events, { provider, apiKeyId }) => {
 
 	for (const traceId of touched) await provider.recomputeTraceTotals(traceId);
 	if (failed > 0) log.warn("pi parser skipped {failed} lines", { failed });
-	return { spans, traces: touched.size };
+	return { spans, traces: touched.size, rejected };
 };

@@ -4,6 +4,7 @@ import type {
 	DailyBreakdownRow,
 	SessionEvent,
 	SessionStats,
+	SpanKind,
 	SpanRow,
 	TitleSource,
 	TraceRow,
@@ -14,23 +15,6 @@ import type { UpsertSpanParams } from "./span-merge.js";
 const log = getLogger(["husk", "telemetry"]);
 
 // --- Types ---
-
-export const SPAN_KINDS = [
-	"turn",
-	"tool",
-	"subagent",
-	"compaction",
-	"permission",
-	"notification",
-	"config",
-	"worktree",
-	"task",
-	"batch",
-	"skill",
-	"prompt",
-	"reply",
-] as const;
-export type SpanKind = (typeof SPAN_KINDS)[number];
 
 export interface StartTraceParams {
 	traceId: string;
@@ -108,6 +92,7 @@ export type {
 	DailyBreakdownRow,
 	SessionEvent,
 	SessionStats,
+	SpanKind,
 	SpanRow,
 	TitleSource,
 	TraceRow,
@@ -189,6 +174,13 @@ export interface SkillCallRow {
 	started_at: string;
 }
 
+export interface UnparentedSpan {
+	span_id: string;
+	kind: "tool" | "reply";
+	name: string;
+	started_at: string;
+}
+
 export interface TelemetryProvider {
 	readonly name: string;
 	init(): Promise<void>;
@@ -212,6 +204,7 @@ export interface TelemetryProvider {
 	getSpanTraceIds(spanId: string): Promise<string[]>;
 	/** Set the title unless a higher-ranked one is already there (custom > ai > prompt). */
 	setTraceTitle(traceId: string, title: string, source: TitleSource): Promise<void>;
+	deleteTraces(apiKeyIds: string[]): Promise<void>;
 	/** End active traces whose last activity is before `cutoff`. Returns how many. */
 	endIdleTraces(cutoff: string): Promise<number>;
 
@@ -222,8 +215,9 @@ export interface TelemetryProvider {
 	/** Spans for the session view, oldest first, without startup notifications. */
 	sessionEvents(traceId: string): Promise<{ events: SessionEvent[]; notificationCount: number }>;
 	getSpan(traceId: string, spanId: string): Promise<SpanRow | null>;
-	/** Newest spans first, startup notifications left out. */
-	recentEvents(traceId: string, limit: number): Promise<SessionEvent[]>;
+	/** Per trace, its newest `limit` spans, newest first, startup notifications left out. */
+	recentEvents(traceIds: string[], limit: number): Promise<Map<string, SessionEvent[]>>;
+	unparentedSpans(traceId: string, until: string): Promise<UnparentedSpan[]>;
 	getSpansForTrace(traceId: string, kind?: SpanKind): Promise<SpanRow[]>;
 
 	// Aggregation

@@ -240,3 +240,83 @@ export const skillReportSchema = z.object({
 	findings: z.array(skillFindingSchema),
 });
 export type SkillReport = z.infer<typeof skillReportSchema>;
+
+export const spanKindSchema = z.enum([
+	"turn",
+	"tool",
+	"subagent",
+	"compaction",
+	"permission",
+	"notification",
+	"config",
+	"worktree",
+	"task",
+	"batch",
+	"skill",
+	"prompt",
+	"reply",
+]);
+export type SpanKind = z.infer<typeof spanKindSchema>;
+
+const timestampSchema = z
+	.string()
+	.datetime({ offset: true })
+	.transform((value) => new Date(value).toISOString());
+
+/** POST /telemetry/ingest/traces */
+export const ingestTraceSchema = z.object({
+	trace_id: z.string().min(1),
+	project: z.string().nullish(),
+	git_branch: z.string().nullish(),
+	model: z.string().nullish(),
+	agent_type: z.string().nullish(),
+	started_at: timestampSchema.nullish(),
+	/** "end" ends an existing trace. */
+	action: z.enum(["start", "end"]).nullish(),
+	totals: z
+		.object({
+			total_input_tokens: z.number().nullish(),
+			total_output_tokens: z.number().nullish(),
+			total_cache_read_tokens: z.number().nullish(),
+			total_cache_create_tokens: z.number().nullish(),
+			total_cost_usd: z.number().nullish(),
+			total_turns: z.number().nullish(),
+			total_tool_calls: z.number().nullish(),
+			total_tool_failures: z.number().nullish(),
+		})
+		.nullish(),
+});
+
+const spanMeasurements = {
+	ended_at: timestampSchema.nullish(),
+	duration_ms: z.number().nullish(),
+	status: z.string().nullish(),
+	exit_code: z.number().nullish(),
+	output_size: z.number().nullish(),
+	input_tokens: z.number().nullish(),
+	output_tokens: z.number().nullish(),
+	cache_read_tokens: z.number().nullish(),
+	cache_create_tokens: z.number().nullish(),
+	cost_usd: z.number().nullish(),
+	attributes: z.record(z.string(), z.unknown()).nullish(),
+};
+
+/** One span of POST /telemetry/ingest/spans */
+export const ingestSpanSchema = z.object({
+	trace_id: z.string().min(1),
+	span_id: z.string().min(1),
+	parent_span_id: z.string().nullish(),
+	name: z.string().min(1),
+	kind: spanKindSchema,
+	started_at: timestampSchema,
+	tool_name: z.string().nullish(),
+	input_summary: z.string().nullish(),
+	model: z.string().nullish(),
+	...spanMeasurements,
+});
+
+/** POST /telemetry/ingest/spans: each span is checked against ingestSpanSchema on its own. */
+export const ingestSpansSchema = z.object({ spans: z.array(z.unknown()).min(1) });
+
+/** POST /telemetry/ingest/spans/:spanId/end */
+export const ingestSpanEndSchema = z.object(spanMeasurements);

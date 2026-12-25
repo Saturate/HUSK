@@ -4,6 +4,10 @@ import {
 	type SessionDetail,
 	type SessionRow,
 	breakdownDimensionSchema,
+	ingestSpanEndSchema,
+	ingestSpanSchema,
+	ingestSpansSchema,
+	ingestTraceSchema,
 	skillInventorySchema,
 } from "@husk/contracts";
 import { getLogger } from "@logtape/logtape";
@@ -25,6 +29,7 @@ import { traceIdForSession } from "./span-ids.js";
 import { type TelemetryProvider, getTelemetryProviderOrNull } from "./telemetry.js";
 import { compressTraceIfReady } from "./trace-compression-listener.js";
 import { type TraceAccess, canWriteTrace, traceAccess } from "./trace-ownership.js";
+import { ingestWhileUserExists } from "./user-ingests.js";
 
 const log = getLogger(["husk", "telemetry-api"]);
 
@@ -34,35 +39,17 @@ export const telemetryApi = new Hono<AppEnv>();
 
 const ingestApi = new Hono<AppEnv>();
 ingestApi.use("*", keyWithScope("ingest"));
+for (const path of ["/traces", "/spans", "/spans/*", "/skills"]) {
+	ingestApi.use(path, ingestWhileUserExists);
+}
 
 ingestApi.post("/traces", async (c) => {
 	const provider = getTelemetryProviderOrNull();
 	if (!provider) return c.json({ error: "Telemetry not configured" }, 503);
 
-	const body = await c.req.json<{
-		trace_id: string;
-		project?: string;
-		git_branch?: string;
-		model?: string;
-		agent_type?: string;
-		started_at?: string;
-		// If action is "end", this ends an existing trace
-		action?: "start" | "end";
-		totals?: {
-			total_input_tokens?: number;
-			total_output_tokens?: number;
-			total_cache_read_tokens?: number;
-			total_cache_create_tokens?: number;
-			total_cost_usd?: number;
-			total_turns?: number;
-			total_tool_calls?: number;
-			total_tool_failures?: number;
-		};
-	}>();
-
-	if (!body.trace_id) {
-		return c.json({ error: "trace_id is required" }, 400);
-	}
+	const parsed = ingestTraceSchema.safeParse(await c.req.json());
+	if (!parsed.success) return c.json({ error: parsed.error.message }, 400);
+	const body = parsed.data;
 
 	const apiKeyId = c.get("apiKey").id;
 	const access = await traceAccess(provider, body.trace_id, apiKeyId);
@@ -71,14 +58,14 @@ ingestApi.post("/traces", async (c) => {
 	if (body.action === "end") {
 		if (access === "missing") return c.json({ error: "Trace not found" }, 404);
 		await provider.endTrace(body.trace_id, {
-			totalInputTokens: body.totals?.total_input_tokens,
-			totalOutputTokens: body.totals?.total_output_tokens,
-			totalCacheReadTokens: body.totals?.total_cache_read_tokens,
-			totalCacheCreateTokens: body.totals?.total_cache_create_tokens,
-			totalCostUsd: body.totals?.total_cost_usd,
-			totalTurns: body.totals?.total_turns,
-			totalToolCalls: body.totals?.total_tool_calls,
-			totalToolFailures: body.totals?.total_tool_failures,
+			totalInputTokens: body.totals?.total_input_tokens ?? undefined,
+			totalOutputTokens: body.totals?.total_output_tokens ?? undefined,
+			totalCacheReadTokens: body.totals?.total_cache_read_tokens ?? undefined,
+			totalCacheCreateTokens: body.totals?.total_cache_create_tokens ?? undefined,
+			totalCostUsd: body.totals?.total_cost_usd ?? undefined,
+			totalTurns: body.totals?.total_turns ?? undefined,
+			totalToolCalls: body.totals?.total_tool_calls ?? undefined,
+			totalToolFailures: body.totals?.total_tool_failures ?? undefined,
 		});
 		// Fire-and-forget trace compression
 		compressTraceIfReady(body.trace_id).catch(() => {});
@@ -94,7 +81,7 @@ ingestApi.post("/traces", async (c) => {
 		gitBranch: body.git_branch,
 		model: body.model,
 		agentType: body.agent_type,
-		startedAt: body.started_at,
+		startedAt: body.started_at ?? undefined,
 	});
 
 	return c.json({ trace_id: trace.trace_id, id: trace.id }, access === "missing" ? 201 : 200);
@@ -104,32 +91,8 @@ ingestApi.post("/spans", async (c) => {
 	const provider = getTelemetryProviderOrNull();
 	if (!provider) return c.json({ error: "Telemetry not configured" }, 503);
 
-	const body = await c.req.json<{
-		spans: Array<{
-			trace_id: string;
-			span_id: string;
-			parent_span_id?: string;
-			name: string;
-			kind: string;
-			started_at: string;
-			ended_at?: string;
-			duration_ms?: number;
-			status?: string;
-			tool_name?: string;
-			input_summary?: string;
-			exit_code?: number;
-			output_size?: number;
-			model?: string;
-			input_tokens?: number;
-			output_tokens?: number;
-			cache_read_tokens?: number;
-			cache_create_tokens?: number;
-			cost_usd?: number;
-			attributes?: Record<string, unknown>;
-		}>;
-	}>();
-
-	if (!body.spans?.length) {
+	const body = ingestSpansSchema.safeParse(await c.req.json());
+	if (!body.success) {
 		return c.json({ error: "spans array is required" }, 400);
 	}
 
@@ -138,13 +101,15 @@ ingestApi.post("/spans", async (c) => {
 	let rejected = 0;
 	let existing = 0;
 	const created: string[] = [];
-	for (const s of body.spans) {
-		if (!s.trace_id || !s.span_id || !s.name || !s.kind || !s.started_at) {
-			log.warn("Skipping span with missing required fields: {name}", {
-				name: s.name ?? "(no name)",
-			});
+	let invalid = 0;
+	for (const candidate of body.data.spans) {
+		const parsed = ingestSpanSchema.safeParse(candidate);
+		if (!parsed.success) {
+			invalid++;
+			log.warn("Skipping invalid span: {error}", { error: parsed.error.message });
 			continue;
 		}
+		const s = parsed.data;
 
 		let traceOk = access.get(s.trace_id);
 		if (!traceOk) {
@@ -175,7 +140,7 @@ ingestApi.post("/spans", async (c) => {
 				spanId: s.span_id,
 				parentSpanId: s.parent_span_id,
 				name: s.name,
-				kind: s.kind as Parameters<typeof provider.createSpan>[0]["kind"],
+				kind: s.kind,
 				startedAt: s.started_at,
 				endedAt: s.ended_at,
 				durationMs: s.duration_ms,
@@ -208,6 +173,7 @@ ingestApi.post("/spans", async (c) => {
 			created: created.length,
 			...(existing > 0 ? { existing } : {}),
 			...(rejected > 0 ? { rejected } : {}),
+			...(invalid > 0 ? { invalid } : {}),
 		},
 		201,
 	);
@@ -225,32 +191,22 @@ ingestApi.post("/spans/:spanId/end", async (c) => {
 		if ((await traceAccess(provider, traceId, apiKeyId)) === "allowed") ownTraceIds.push(traceId);
 	}
 	if (ownTraceIds.length === 0) return c.json({ error: "Span not found" }, 404);
-	const body = await c.req.json<{
-		ended_at?: string;
-		duration_ms?: number;
-		status?: string;
-		exit_code?: number;
-		output_size?: number;
-		input_tokens?: number;
-		output_tokens?: number;
-		cache_read_tokens?: number;
-		cache_create_tokens?: number;
-		cost_usd?: number;
-		attributes?: Record<string, unknown>;
-	}>();
+	const parsed = ingestSpanEndSchema.safeParse(await c.req.json());
+	if (!parsed.success) return c.json({ error: parsed.error.message }, 400);
+	const body = parsed.data;
 
 	const updates = {
 		endedAt: body.ended_at ?? new Date().toISOString(),
-		durationMs: body.duration_ms,
-		status: body.status,
-		exitCode: body.exit_code,
-		outputSize: body.output_size,
-		inputTokens: body.input_tokens,
-		outputTokens: body.output_tokens,
-		cacheReadTokens: body.cache_read_tokens,
-		cacheCreateTokens: body.cache_create_tokens,
-		costUsd: body.cost_usd,
-		attributes: body.attributes,
+		durationMs: body.duration_ms ?? undefined,
+		status: body.status ?? undefined,
+		exitCode: body.exit_code ?? undefined,
+		outputSize: body.output_size ?? undefined,
+		inputTokens: body.input_tokens ?? undefined,
+		outputTokens: body.output_tokens ?? undefined,
+		cacheReadTokens: body.cache_read_tokens ?? undefined,
+		cacheCreateTokens: body.cache_create_tokens ?? undefined,
+		costUsd: body.cost_usd ?? undefined,
+		attributes: body.attributes ?? undefined,
 	};
 	for (const traceId of ownTraceIds) await provider.updateSpan(traceId, spanId, updates);
 
@@ -283,13 +239,29 @@ telemetryApi.get("/session-context", keyWithScope("memory"), async (c) => {
 const queryApi = new Hono<AppEnv>();
 queryApi.use("*", sessionOrAppKey);
 
+function opensOneTrace(path: string): boolean {
+	return path.startsWith("/telemetry/traces/") || path.startsWith("/telemetry/sessions/");
+}
+
+function boundedInt(value: string | undefined, fallback: number, min: number, max: number): number {
+	const n = value ? Number(value) : Number.NaN;
+	return Number.isInteger(n) ? Math.min(Math.max(n, min), max) : fallback;
+}
+
+function pageOf(c: Context<AppEnv>): { limit: number; offset: number } {
+	return {
+		limit: boundedInt(c.req.query("limit"), 50, 1, 200),
+		offset: boundedInt(c.req.query("offset"), 0, 0, Number.MAX_SAFE_INTEGER),
+	};
+}
+
 /**
  * Keys whose data the caller may see: their own, revoked ones included.
  * Admins see everyone's with ?all=1, and may open any trace by id.
  */
 function visibleKeyIds(c: Context<AppEnv>): string[] | undefined {
 	if (c.get("role") !== "admin") return userKeyIds(c.get("userId"));
-	if (c.req.query("all") === "1" || c.req.path.startsWith("/telemetry/traces/")) return undefined;
+	if (c.req.query("all") === "1" || opensOneTrace(c.req.path)) return undefined;
 	return userKeyIds(c.get("userId"));
 }
 
@@ -470,8 +442,7 @@ queryApi.get("/traces", async (c) => {
 			status: c.req.query("status") ?? undefined,
 			agent: c.req.query("agent") ?? undefined,
 			apiKeyIds: visibleKeyIds(c),
-			limit: c.req.query("limit") ? Number(c.req.query("limit")) : undefined,
-			offset: c.req.query("offset") ? Number(c.req.query("offset")) : undefined,
+			...pageOf(c),
 		}),
 	);
 });
@@ -489,8 +460,7 @@ queryApi.get("/sessions", async (c) => {
 		agent: c.req.query("agent") ?? undefined,
 		q: c.req.query("q") || undefined,
 		apiKeyIds: visibleKeyIds(c),
-		limit: c.req.query("limit") ? Number(c.req.query("limit")) : undefined,
-		offset: c.req.query("offset") ? Number(c.req.query("offset")) : undefined,
+		...pageOf(c),
 	});
 	const stats = new Map(
 		(await provider.sessionStats(traces.map((t) => t.trace_id))).map((s) => [s.trace_id, s]),
@@ -526,11 +496,15 @@ queryApi.get("/live", async (c) => {
 	const stats = new Map(
 		(await provider.sessionStats(traces.map((t) => t.trace_id))).map((s) => [s.trace_id, s]),
 	);
+	const recentEvents = await provider.recentEvents(
+		traces.map((t) => t.trace_id),
+		RECENT_EVENTS,
+	);
 	const sessions: LiveSession[] = [];
 	for (const t of traces) {
 		const s = stats.get(t.trace_id);
 		if (!s) continue;
-		const recent = await provider.recentEvents(t.trace_id, RECENT_EVENTS);
+		const recent = recentEvents.get(t.trace_id) ?? [];
 		const latest = recent.find((e) => e.kind !== "turn") ?? null;
 		const newest = recent[0] ?? null;
 		const turn = recent.find((e) => e.kind === "turn");
@@ -609,7 +583,7 @@ queryApi.get("/secrets", async (c) => {
 });
 
 queryApi.post("/secrets/rescan", async (c) => {
-	const limit = c.req.query("limit") ? Number(c.req.query("limit")) : 100;
+	const limit = boundedInt(c.req.query("limit"), 100, 1, 200);
 	const results = await scanRecentTraces(limit);
 	return c.json(results);
 });

@@ -29,6 +29,7 @@ import type {
 	TraceQueryOpts,
 	TraceRow,
 	TraceTotals,
+	UnparentedSpan,
 } from "./telemetry.js";
 import { idleCutoff } from "./telemetry.js";
 
@@ -51,6 +52,28 @@ const BREAKDOWN_COLUMN: Record<BreakdownDimension, string> = {
 
 const TITLE_RANK: Record<TitleSource, number> = { custom: 3, ai: 2, prompt: 1 };
 
+const TEXT_OID = 25;
+
+function withoutNul(value: unknown): string {
+	return String(value).replaceAll("\u0000", "");
+}
+
+const UNSTORABLE_ESCAPE = "(?<!\\\\)((?:\\\\\\\\)*)\\\\u(?:0000|d[89a-f][0-9a-f]{2})";
+
+function toJsonb(value: Record<string, unknown> | null | undefined): string | null {
+	return value ? JSON.stringify(value).replace(new RegExp(UNSTORABLE_ESCAPE, "g"), "$1") : null;
+}
+
+const COPY_RANK = `ROW_NUMBER() OVER (
+	PARTITION BY kind, COALESCE(
+		CASE kind
+			WHEN 'turn' THEN NULLIF(attributes->>'request_id', '')
+			WHEN 'tool' THEN NULLIF(attributes->>'tool_use_id', '')
+		END,
+		span_id)
+	ORDER BY COALESCE(attributes ? 'sources', false) DESC, started_at
+)`;
+
 function titleSource(value: unknown): TitleSource | null {
 	return value === "custom" || value === "ai" || value === "prompt" ? value : null;
 }
@@ -67,7 +90,9 @@ export class PostgresTelemetryProvider implements TelemetryProvider {
 		// @ts-expect-error -- postgres is an optional peer dependency, only needed when telemetry.backend = "postgres"
 		const mod = await import("postgres");
 		const postgres = mod.default ?? mod;
-		this.sql = postgres(url);
+		this.sql = postgres(url, {
+			types: { text: { to: TEXT_OID, from: [TEXT_OID], serialize: withoutNul, parse: String } },
+		});
 
 		await this.sql`SELECT 1`;
 		await this.createTables();
@@ -147,6 +172,12 @@ export class PostgresTelemetryProvider implements TelemetryProvider {
 				.sql`CREATE UNIQUE INDEX IF NOT EXISTS idx_spans_trace_span ON spans(trace_id, span_id)`;
 		}
 
+		await this
+			.sql`CREATE INDEX IF NOT EXISTS idx_spans_activity ON spans(trace_id, started_at, ended_at, kind, status, input_tokens, cache_read_tokens, cache_create_tokens)`;
+		await this
+			.sql`CREATE INDEX IF NOT EXISTS idx_spans_unparented ON spans(trace_id, started_at) WHERE parent_span_id IS NULL AND kind IN ('tool', 'reply')`;
+		await this.unwrapStringAttributes();
+
 		await this.sql`
 			CREATE TABLE IF NOT EXISTS telemetry_metrics (
 				id TEXT PRIMARY KEY,
@@ -161,6 +192,14 @@ export class PostgresTelemetryProvider implements TelemetryProvider {
 		`;
 		await this.sql`CREATE INDEX IF NOT EXISTS idx_metrics_date ON telemetry_metrics(date)`;
 		await this.sql`CREATE INDEX IF NOT EXISTS idx_metrics_project ON telemetry_metrics(project)`;
+	}
+
+	private async unwrapStringAttributes(): Promise<void> {
+		await this.sql`
+			UPDATE spans
+			SET attributes = regexp_replace(attributes #>> '{}', ${UNSTORABLE_ESCAPE}, '\\1', 'g')::jsonb
+			WHERE jsonb_typeof(attributes) = 'string'
+		`;
 	}
 
 	// --- Ingest ---
@@ -225,7 +264,7 @@ export class PostgresTelemetryProvider implements TelemetryProvider {
 
 	async createSpan(params: CreateSpanParams): Promise<SpanRow> {
 		const id = crypto.randomUUID();
-		const attrs = params.attributes ? JSON.stringify(params.attributes) : null;
+		const attrs = toJsonb(params.attributes);
 
 		const rows = await this.sql<SpanRow[]>`
 			INSERT INTO spans (id, trace_id, span_id, parent_span_id, name, kind, status, started_at, ended_at,
@@ -238,7 +277,7 @@ export class PostgresTelemetryProvider implements TelemetryProvider {
 				${params.exitCode ?? null}, ${params.outputSize ?? null}, ${params.model ?? null},
 				${params.inputTokens ?? null}, ${params.outputTokens ?? null},
 				${params.cacheReadTokens ?? null}, ${params.cacheCreateTokens ?? null},
-				${params.costUsd ?? null}, ${attrs}::jsonb, ${params.linkedTraceId ?? null})
+				${params.costUsd ?? null}, ${attrs}::text::jsonb, ${params.linkedTraceId ?? null})
 			ON CONFLICT DO NOTHING
 			RETURNING *
 		`;
@@ -293,8 +332,8 @@ export class PostgresTelemetryProvider implements TelemetryProvider {
 			values.costUsd = updates.costUsd;
 		}
 		if (updates.attributes !== undefined) {
-			sets.push("attributes = ${attrs}::jsonb");
-			values.attrs = JSON.stringify(updates.attributes);
+			sets.push("attributes = ${attrs}::text::jsonb");
+			values.attrs = toJsonb(updates.attributes);
 		}
 
 		if (sets.length === 0) return;
@@ -340,7 +379,7 @@ export class PostgresTelemetryProvider implements TelemetryProvider {
 			const existing =
 				found.length > 0 ? this.normalizeSpan(found[0] as Record<string, unknown>) : null;
 			const { params: m, status } = mergeSpan(existing, params);
-			const attrs = m.attributes ? JSON.stringify(m.attributes) : null;
+			const attrs = toJsonb(m.attributes);
 			const id = existing?.id ?? crypto.randomUUID();
 
 			const rows = existing
@@ -354,7 +393,7 @@ export class PostgresTelemetryProvider implements TelemetryProvider {
 						model = ${m.model ?? null}, input_tokens = ${m.inputTokens ?? null},
 						output_tokens = ${m.outputTokens ?? null}, cache_read_tokens = ${m.cacheReadTokens ?? null},
 						cache_create_tokens = ${m.cacheCreateTokens ?? null}, cost_usd = ${m.costUsd ?? null},
-						attributes = ${attrs}::jsonb, linked_trace_id = ${m.linkedTraceId ?? null}
+						attributes = ${attrs}::text::jsonb, linked_trace_id = ${m.linkedTraceId ?? null}
 					WHERE id = ${id}
 					RETURNING *`
 				: await tx<Record<string, unknown>[]>`
@@ -368,7 +407,7 @@ export class PostgresTelemetryProvider implements TelemetryProvider {
 						${m.exitCode ?? null},
 						${m.outputSize ?? null}, ${m.model ?? null}, ${m.inputTokens ?? null},
 						${m.outputTokens ?? null}, ${m.cacheReadTokens ?? null}, ${m.cacheCreateTokens ?? null},
-						${m.costUsd ?? null}, ${attrs}::jsonb, ${m.linkedTraceId ?? null})
+						${m.costUsd ?? null}, ${attrs}::text::jsonb, ${m.linkedTraceId ?? null})
 					RETURNING *`;
 			return this.normalizeSpan(rows[0] as Record<string, unknown>);
 		});
@@ -402,7 +441,12 @@ export class PostgresTelemetryProvider implements TelemetryProvider {
 	): Promise<{ events: SessionEvent[]; notificationCount: number }> {
 		const rows: SessionEventRow[] = await this.sql`
 			SELECT ${this.sql.unsafe(SESSION_EVENT_COLUMNS)} FROM spans
-			WHERE trace_id = ${traceId} AND kind != 'notification' ORDER BY started_at ASC, id ASC
+			WHERE id IN (
+				SELECT id FROM (
+					SELECT id, ${this.sql.unsafe(COPY_RANK)} AS copy FROM spans
+					WHERE trace_id = ${traceId} AND kind != 'notification'
+				) ranked WHERE copy = 1
+			) ORDER BY started_at ASC, id ASC
 		`;
 		const notes: { n: number | string }[] = await this.sql`
 			SELECT COUNT(*) AS n FROM spans WHERE trace_id = ${traceId} AND kind = 'notification'
@@ -410,13 +454,47 @@ export class PostgresTelemetryProvider implements TelemetryProvider {
 		return { events: rows.map(toSessionEvent), notificationCount: Number(notes[0]?.n ?? 0) };
 	}
 
-	async recentEvents(traceId: string, limit: number): Promise<SessionEvent[]> {
-		const rows: SessionEventRow[] = await this.sql`
-			SELECT ${this.sql.unsafe(SESSION_EVENT_COLUMNS)} FROM spans
-			WHERE trace_id = ${traceId} AND kind != 'notification'
-			ORDER BY started_at DESC, id DESC LIMIT ${limit}
+	async recentEvents(traceIds: string[], limit: number): Promise<Map<string, SessionEvent[]>> {
+		const rows: (SessionEventRow & { trace_id: string })[] = await this.sql`
+			SELECT wanted.trace_id, newest.*
+			FROM unnest(${traceIds}::text[]) AS wanted(trace_id)
+			CROSS JOIN LATERAL (
+				SELECT ${this.sql.unsafe(SESSION_EVENT_COLUMNS)} FROM spans
+				WHERE spans.trace_id = wanted.trace_id AND kind != 'notification'
+				ORDER BY started_at DESC, id DESC LIMIT ${limit}
+			) newest
 		`;
-		return rows.map(toSessionEvent);
+		const events = new Map<string, SessionEvent[]>(traceIds.map((id) => [id, []]));
+		for (const row of rows) events.get(row.trace_id)?.push(toSessionEvent(row));
+		return events;
+	}
+
+	async unparentedSpans(traceId: string, until: string): Promise<UnparentedSpan[]> {
+		const rows: { span_id: string; kind: string; name: string; started_at: Date }[] = await this
+			.sql`
+			SELECT span_id, kind, name, started_at FROM spans
+			WHERE trace_id = ${traceId} AND started_at <= ${until}
+				AND parent_span_id IS NULL AND kind IN ('tool', 'reply')
+			ORDER BY started_at
+		`;
+		return rows.map((r) => ({
+			span_id: r.span_id,
+			kind: r.kind === "reply" ? "reply" : "tool",
+			name: r.name,
+			started_at: r.started_at.toISOString(),
+		}));
+	}
+
+	async deleteTraces(apiKeyIds: string[]): Promise<void> {
+		await this.sql.begin(async (tx: Sql) => {
+			await tx`
+				DELETE FROM spans WHERE trace_id IN (
+					SELECT trace_id FROM traces WHERE api_key_id = ANY(${apiKeyIds}::text[])
+				)
+			`;
+			await tx`DELETE FROM traces WHERE api_key_id = ANY(${apiKeyIds}::text[])`;
+			await tx`DELETE FROM telemetry_metrics WHERE api_key_id = ANY(${apiKeyIds}::text[])`;
+		});
 	}
 
 	async getSpan(traceId: string, spanId: string): Promise<SpanRow | null> {
@@ -440,15 +518,7 @@ export class PostgresTelemetryProvider implements TelemetryProvider {
 			WITH ranked AS (
 				SELECT kind, status, model, started_at, input_tokens, output_tokens,
 					cache_read_tokens, cache_create_tokens, cost_usd,
-					ROW_NUMBER() OVER (
-						PARTITION BY kind, COALESCE(
-							CASE kind
-								WHEN 'turn' THEN NULLIF(attributes->>'request_id', '')
-								WHEN 'tool' THEN NULLIF(attributes->>'tool_use_id', '')
-							END,
-							span_id)
-						ORDER BY (attributes ? 'sources') DESC, started_at
-					) AS rn
+					${this.sql.unsafe(COPY_RANK)} AS rn
 				FROM spans WHERE trace_id = ${traceId} AND kind IN ('turn', 'tool')
 			),
 			s AS (SELECT * FROM ranked WHERE rn = 1),

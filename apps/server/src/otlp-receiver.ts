@@ -26,6 +26,7 @@ import {
 import type { SpanKind } from "./telemetry.js";
 import { getTelemetryProviderOrNull } from "./telemetry.js";
 import { canWriteTrace } from "./trace-ownership.js";
+import { ingestWhileUserExists } from "./user-ingests.js";
 
 const log = getLogger(["husk", "otlp"]);
 
@@ -62,13 +63,20 @@ function parseOtlpAttributes(attrs?: OtlpAttribute[]): Record<string, unknown> {
 
 function nanoToIso(nano: string | undefined): string | null {
 	if (!nano || nano === "0") return null;
-	const ms = Number(BigInt(nano) / 1_000_000n);
-	return new Date(ms).toISOString();
+	try {
+		return new Date(Number(BigInt(nano) / 1_000_000n)).toISOString();
+	} catch {
+		return null;
+	}
 }
 
 function nanoDiffMs(startNano: string, endNano: string | undefined): number | null {
 	if (!endNano || endNano === "0") return null;
-	return Number((BigInt(endNano) - BigInt(startNano)) / 1_000_000n);
+	try {
+		return Number((BigInt(endNano) - BigInt(startNano)) / 1_000_000n);
+	} catch {
+		return null;
+	}
 }
 
 function deriveSpanKind(name: string, attrs: Record<string, unknown>): SpanKind {
@@ -134,6 +142,8 @@ otlpReceiver.use("/v1/*", async (c, next) => {
 	if (!authRequired) return next();
 	return ingestKey(c, next);
 });
+
+otlpReceiver.use("/v1/*", ingestWhileUserExists);
 
 otlpReceiver.post("/v1/traces", async (c) => {
 	const raw = await readOtlpBody(c);

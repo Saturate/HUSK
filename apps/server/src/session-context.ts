@@ -36,11 +36,15 @@ export async function recentSessionContext(
 	const activityOf = (traceId: string) => lastActivity.get(traceId) ?? "";
 	traces.sort((a, b) => activityOf(b.trace_id).localeCompare(activityOf(a.trace_id)));
 
+	const recentEvents = await provider.recentEvents(
+		traces.map((t) => t.trace_id),
+		EVENTS_SEARCHED_FOR_REPLY,
+	);
 	const sections: string[] = [];
 	for (const trace of traces) {
 		if (sections.length === MAX_SESSIONS) break;
-		const events = await provider.recentEvents(trace.trace_id, EVENTS_SEARCHED_FOR_REPLY);
-		const reply = events.find((e) => e.kind === "reply" && e.text?.trim())?.text;
+		const events = recentEvents.get(trace.trace_id);
+		const reply = events?.find((e) => e.kind === "reply" && e.text?.trim())?.text;
 		if (!reply) continue;
 		const facts = [
 			activityOf(trace.trace_id).slice(0, 10),

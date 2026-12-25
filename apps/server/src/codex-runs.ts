@@ -5,14 +5,52 @@ import type { TelemetryProvider } from "./telemetry.js";
 const LAUNCH_LOOKBACK_MS = 60_000;
 const CLOCK_SLACK_MS = 1000;
 
-const HEREDOC = /<<-?\s*(["']?)(\w+)\1([^\n]*)\n[\s\S]*?\n\s*\2(?=\n|$)/g;
+const MAX_COMMAND_CHARS = 1024 * 1024;
+
+const HEREDOC_START = /(?<!<)<<-?[ \t]*(["']?)(\w+)\1/g;
 const PROCESS_LOOKUP = /\bp(?:grep|kill)\b[^\n;|&]*/g;
-const CODEX_EXEC = /(?:^|[\s;&|(/])codex\s+(?:-[^\n;&|]*\s)?(?:exec|e|review)\b(?![^\n;&|]*--help)/;
+const COMMAND_SEPARATOR = /[\n;&|]/;
+const CODEX_WORD = /(?:^|[(/])codex$/;
+const RUN_WORD = /^(?:exec|e|review)\b/;
 const COMPANION_TASK = /codex-companion\.mjs["']?\s+(?:task|review|adversarial-review)\b/;
 
+function withoutHeredocBodies(command: string): string {
+	const lines = command.split("\n");
+	const lastIndexOf = new Map(lines.map((line, i) => [line.trim(), i]));
+	const kept: string[] = [];
+	for (let i = 0; i < lines.length; i++) {
+		const line = lines[i] ?? "";
+		kept.push(line);
+		for (const [, , terminator = ""] of line.matchAll(HEREDOC_START)) {
+			const isTerminated = (lastIndexOf.get(terminator) ?? -1) > i;
+			if (!isTerminated) continue;
+			do i++;
+			while (lines[i]?.trim() !== terminator);
+		}
+	}
+	return kept.join("\n");
+}
+
+function runsCodex(simpleCommand: string): boolean {
+	let expects: "codex" | "subcommand" | "option or subcommand" = "codex";
+	let runs = false;
+	for (const word of simpleCommand.split(/\s+/)) {
+		if (expects !== "codex" && RUN_WORD.test(word)) runs = true;
+		else if (expects === "option or subcommand")
+			expects = word.startsWith("-") ? "subcommand" : "codex";
+		if (expects === "codex" && CODEX_WORD.test(word)) expects = "option or subcommand";
+		if (word.includes("--help")) runs = false;
+	}
+	return runs;
+}
+
 export function launchesCodex(command: string): boolean {
-	const executed = command.replace(HEREDOC, "$3\n").replace(PROCESS_LOOKUP, "");
-	return CODEX_EXEC.test(executed) || COMPANION_TASK.test(executed);
+	if (!command.includes("codex")) return false;
+	const executed = withoutHeredocBodies(command.slice(0, MAX_COMMAND_CHARS)).replace(
+		PROCESS_LOOKUP,
+		"",
+	);
+	return COMPANION_TASK.test(executed) || executed.split(COMMAND_SEPARATOR).some(runsCodex);
 }
 
 interface SpanKey {

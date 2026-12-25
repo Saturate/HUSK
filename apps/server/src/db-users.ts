@@ -61,6 +61,21 @@ export function createUser(
 	return id;
 }
 
+export function deleteTracesOfKeys(apiKeyIds: string[]): void {
+	const db = getDb();
+	db.transaction(() => {
+		for (const id of apiKeyIds) {
+			for (const table of ["secret_findings", "spans"]) {
+				db.query(
+					`DELETE FROM ${table} WHERE trace_id IN (SELECT trace_id FROM traces WHERE api_key_id = ?)`,
+				).run(id);
+			}
+			db.query("DELETE FROM traces WHERE api_key_id = ?").run(id);
+			db.query("DELETE FROM telemetry_metrics WHERE api_key_id = ?").run(id);
+		}
+	})();
+}
+
 export function deleteUser(id: string): boolean {
 	const db = getDb();
 	const txn = db.transaction(() => {
@@ -73,6 +88,20 @@ export function deleteUser(id: string): boolean {
 		db.query(
 			"DELETE FROM memories WHERE api_key_id IN (SELECT id FROM api_keys WHERE user_id = ?)",
 		).run(id);
+		deleteTracesOfKeys(userKeyIds(id));
+		for (const table of [
+			"codex_launches",
+			"codex_runs",
+			"rate_limit_samples",
+			"otel_metric_points",
+		]) {
+			db.query(
+				`DELETE FROM ${table} WHERE api_key_id IN (SELECT id FROM api_keys WHERE user_id = ?)`,
+			).run(id);
+		}
+		for (const table of ["raw_blob_refs", "raw_blobs", "raw_streams"]) {
+			db.query(`DELETE FROM ${table} WHERE user_id = ?`).run(id);
+		}
 		db.query("DELETE FROM api_keys WHERE user_id = ?").run(id);
 		db.query("DELETE FROM invites WHERE created_by = ?").run(id);
 		db.query(
@@ -167,6 +196,10 @@ export function listApiKeys(userId?: string) {
 export function revokeApiKey(id: string): boolean {
 	const result = getDb().query("UPDATE api_keys SET is_active = 0 WHERE id = ?").run(id);
 	return result.changes > 0;
+}
+
+export function revokeUserKeys(userId: string): void {
+	getDb().query("UPDATE api_keys SET is_active = 0 WHERE user_id = ?").run(userId);
 }
 
 export function updateKeyLastUsed(id: string) {

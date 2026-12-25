@@ -38,6 +38,10 @@ function sha(input: string): string {
 	return new Bun.CryptoHasher("sha256").update(input).digest("hex");
 }
 
+export function rawUserDir(userId: string): string {
+	return sha(userId).slice(0, 16);
+}
+
 interface StreamRow {
 	id: string;
 	archive_path: string;
@@ -129,7 +133,7 @@ export function commitArchive(userId: string, events: RawEvent[]): RawEvent[] {
 			const relPath =
 				stream?.archive_path ??
 				join(
-					sha(userId).slice(0, 16),
+					rawUserDir(userId),
 					first.source.replace(/[^a-z0-9_-]/gi, "_"),
 					`${sha(streamKey(first))}.jsonl.zst`,
 				);

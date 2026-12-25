@@ -17,7 +17,8 @@ export interface TraceTimes {
 
 function iso(value: string | Date | null | undefined): string | null {
 	if (value === null || value === undefined) return null;
-	return new Date(value).toISOString();
+	const date = new Date(value);
+	return Number.isNaN(date.getTime()) ? null : date.toISOString();
 }
 
 /** Merges span aggregates with the trace's own times; a trace without spans gets zeros. */

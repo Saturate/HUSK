@@ -14,6 +14,7 @@ export interface ParseContext {
 export interface ParseResult {
 	spans: number;
 	traces: number;
+	rejected: number;
 }
 
 /** Turns one source's raw events into traces and spans. Must be idempotent. */
@@ -34,13 +35,14 @@ export async function parseEvents(events: RawEvent[], ctx: ParseContext): Promis
 		bySource.set(e.source, list);
 	}
 
-	const total: ParseResult = { spans: 0, traces: 0 };
+	const total: ParseResult = { spans: 0, traces: 0, rejected: 0 };
 	for (const [source, list] of bySource) {
 		const parser = parsers.get(source);
 		if (!parser) continue;
 		const result = await parser(list, ctx);
 		total.spans += result.spans;
 		total.traces += result.traces;
+		total.rejected += result.rejected;
 	}
 	return total;
 }

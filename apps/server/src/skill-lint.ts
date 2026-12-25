@@ -4,6 +4,8 @@ const MAX_LINES = 500;
 const MAX_DESCRIPTION_CHARS = 1024;
 const OVERLAP_THRESHOLD = 0.4;
 const MIN_WORD_CHARS = 4;
+const MAX_COMPARED_SKILLS = 300;
+const MAX_COMPARED_CHARS = 2 * MAX_DESCRIPTION_CHARS;
 const TRIGGER_WORDS = /\b(use|when|whenever|trigger|triggers|before|after|asked|asks)\b/i;
 const FILLER = new Set([
 	"when",
@@ -40,7 +42,9 @@ function similarity(a: Set<string>, b: Set<string>): number {
 }
 
 export function lintSkills(skills: InstalledSkill[]): Map<string, SkillFinding[]> {
-	const vocabularies = skills.map((s) => ({ name: s.name, words: words(s.description) }));
+	const vocabularies = skills
+		.slice(0, MAX_COMPARED_SKILLS)
+		.map((s) => ({ name: s.name, words: words(s.description.slice(0, MAX_COMPARED_CHARS)) }));
 	return new Map(
 		skills.map((skill, i) => {
 			const findings: SkillFinding[] = [];

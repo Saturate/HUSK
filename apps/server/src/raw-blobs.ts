@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { getDb } from "./db.js";
-import { rawArchiveDir } from "./raw-archive.js";
+import { rawArchiveDir, rawUserDir } from "./raw-archive.js";
 
 /**
  * Whole files the collectors upload (tool outputs, file-history snapshots,
@@ -20,22 +21,17 @@ export interface BlobRef {
 	sha256: string;
 }
 
-function userDir(userId: string): string {
-	return new Bun.CryptoHasher("sha256").update(userId).digest("hex").slice(0, 16);
-}
-
 function blobRelPath(userId: string, sha256: string): string {
-	return join("blobs", userDir(userId), sha256.slice(0, 2), `${sha256}.zst`);
+	return join("blobs", rawUserDir(userId), sha256.slice(0, 2), `${sha256}.zst`);
 }
 
 export function hasBlob(userId: string, sha256: string): boolean {
-	return (
-		getDb()
-			.query<{ one: number }, [string, string]>(
-				"SELECT 1 as one FROM raw_blobs WHERE user_id = ? AND sha256 = ?",
-			)
-			.get(userId, sha256) !== null
-	);
+	const row = getDb()
+		.query<{ stored_path: string }, [string, string]>(
+			"SELECT stored_path FROM raw_blobs WHERE user_id = ? AND sha256 = ?",
+		)
+		.get(userId, sha256);
+	return row !== null && existsSync(join(rawArchiveDir(), row.stored_path));
 }
 
 export function recordRef(userId: string, ref: BlobRef): void {
@@ -67,6 +63,13 @@ export function storeBlob(userId: string, ref: BlobRef, bytes: Uint8Array): bool
 		.run(userId, ref.sha256, bytes.byteLength, relPath);
 	recordRef(userId, ref);
 	return isNew;
+}
+
+export async function deleteRawFiles(userId: string): Promise<void> {
+	const dir = rawUserDir(userId);
+	for (const path of [join(rawArchiveDir(), dir), join(rawArchiveDir(), "blobs", dir)]) {
+		await rm(path, { recursive: true, force: true });
+	}
 }
 
 export async function readBlob(userId: string, sha256: string): Promise<Uint8Array | null> {

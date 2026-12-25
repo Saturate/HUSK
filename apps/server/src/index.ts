@@ -78,6 +78,7 @@ runTraceCompressionCycle().catch((err: unknown) =>
 );
 
 export default {
+	hostname: process.env.HUSK_HOST || undefined,
 	port,
 	fetch: app.fetch,
 };

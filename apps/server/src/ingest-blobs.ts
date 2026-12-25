@@ -7,6 +7,7 @@ import {
 import type { Context } from "hono";
 import type { AppEnv } from "./env.js";
 import { hasBlob, recordRef, storeBlob } from "./raw-blobs.js";
+import { ingestForUser } from "./user-ingests.js";
 
 /**
  * The collector lists the files it has and gets back the hashes the server
@@ -47,6 +48,10 @@ export async function handleBlobUpload(c: Context<AppEnv>) {
 	const actual = new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
 	if (actual !== sha.data) return c.json({ error: "Body does not match sha256" }, 400);
 
-	const created = storeBlob(apiKey.user_id, { ...query.data, sha256: sha.data }, bytes);
+	const ingest = await ingestForUser(apiKey.user_id, () =>
+		storeBlob(apiKey.user_id, { ...query.data, sha256: sha.data }, bytes),
+	);
+	if (!ingest.ok) return c.json({ error: "User no longer exists." }, 401);
+	const created = ingest.value;
 	return c.json({ sha256: sha.data, stored: created }, created ? 201 : 200);
 }

@@ -1,4 +1,4 @@
-import type { CreateSpanParams, SpanRow } from "./telemetry.js";
+import type { CreateSpanParams, SpanKind, SpanRow } from "./telemetry.js";
 
 export const SPAN_SOURCES = ["otel", "transcript", "api"] as const;
 export type SpanSource = (typeof SPAN_SOURCES)[number];
@@ -91,13 +91,34 @@ function definedOnly(attrs: Record<string, unknown> | null | undefined): Record<
 	return Object.fromEntries(Object.entries(attrs).filter(([, v]) => v !== undefined && v !== null));
 }
 
+const KINDS_NAMED_BY_FIRST_TEXT: ReadonlySet<string> = new Set<SpanKind>(["prompt", "subagent"]);
+
+function withTextTime(incoming: UpsertSpanParams): UpsertSpanParams {
+	const hasText = incoming.source === "transcript" && incoming.inputSummary != null;
+	if (!hasText || !KINDS_NAMED_BY_FIRST_TEXT.has(incoming.kind)) return incoming;
+	return { ...incoming, attributes: { ...incoming.attributes, text_at: incoming.startedAt } };
+}
+
+function withoutLaterText(existing: SpanRow, incoming: UpsertSpanParams): UpsertSpanParams {
+	const attrs = parseAttributes(existing.attributes);
+	const hasTranscriptText =
+		existing.input_summary !== null && sourcesOf(attrs).includes("transcript");
+	if (!KINDS_NAMED_BY_FIRST_TEXT.has(incoming.kind) || !hasTranscriptText) return incoming;
+	const textAt = typeof attrs.text_at === "string" ? attrs.text_at : existing.started_at;
+	if (Date.parse(incoming.startedAt) <= Date.parse(textAt)) return incoming;
+	const { prompt_length, text_at, ...attributes } = incoming.attributes ?? {};
+	return { ...incoming, inputSummary: null, attributes };
+}
+
 export interface MergedSpan {
 	params: CreateSpanParams;
 	status: string;
 }
 
 /** Combine an existing span row with an incoming observation of the same span. */
-export function mergeSpan(existing: SpanRow | null, incoming: UpsertSpanParams): MergedSpan {
+export function mergeSpan(existing: SpanRow | null, observed: UpsertSpanParams): MergedSpan {
+	const dated = withTextTime(observed);
+	const incoming = existing ? withoutLaterText(existing, dated) : dated;
 	if (!existing) {
 		const { source, status, ...params } = incoming;
 		return {

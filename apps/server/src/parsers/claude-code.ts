@@ -118,15 +118,28 @@ export const parseClaudeCode: EventParser = async (events, { provider, apiKeyId 
 	const allowed = new Map<string, boolean>();
 	const touched = new Set<string>();
 	const subagents = new Map<string, SubagentWindow>();
+	const promptTextAt = new Map<string, string>();
 	// Title lines carry no timestamp; they are applied once the batch has
 	// created the trace, in file order (Claude Code keeps the last of each).
 	const titles: { traceId: string; title: string; source: "custom" | "ai" }[] = [];
 	let spans = 0;
 	let failed = 0;
+	let rejected = 0;
 
 	const upsert = async (params: Omit<UpsertSpanParams, "source">) => {
 		await provider.upsertSpan({ ...params, source: "transcript" });
 		spans++;
+	};
+
+	// One bad item must not fail the batch: the collector would resend it and
+	// stall on it forever.
+	const skip = (what: string, err: unknown) => {
+		if (isTransientDbError(err)) throw err;
+		failed++;
+		log.warn("Claude Code {what} skipped: {error}", {
+			what,
+			error: err instanceof Error ? err.message : String(err),
+		});
 	};
 
 	for (const event of events) {
@@ -160,7 +173,10 @@ export const parseClaudeCode: EventParser = async (events, { provider, apiKeyId 
 				const existing = await provider.getTrace(traceId);
 				allowed.set(traceId, !existing || canWriteTrace(existing, apiKeyId));
 			}
-			if (!allowed.get(traceId)) continue;
+			if (!allowed.get(traceId)) {
+				rejected++;
+				continue;
+			}
 
 			const trace = await provider.ensureTrace({
 				traceId,
@@ -173,6 +189,7 @@ export const parseClaudeCode: EventParser = async (events, { provider, apiKeyId 
 			// Re-check: another user may have created the trace between the two calls.
 			if (!canWriteTrace(trace, apiKeyId)) {
 				allowed.set(traceId, false);
+				rejected++;
 				continue;
 			}
 			touched.add(traceId);
@@ -294,16 +311,22 @@ export const parseClaudeCode: EventParser = async (events, { provider, apiKeyId 
 
 				if (!hadToolResult && !line.isMeta && !line.isSidechain) {
 					const text = promptText(line.message);
+					const spanId = deterministicSpanId(traceId, "prompt", line.promptId ?? line.uuid ?? ts);
+					const isLaterText = (promptTextAt.get(spanId) ?? "~") <= ts;
 					if (text) {
+						if (!isLaterText) promptTextAt.set(spanId, ts);
 						await upsert({
 							traceId,
-							spanId: deterministicSpanId(traceId, "prompt", line.promptId ?? line.uuid ?? ts),
+							spanId,
 							kind: "prompt",
 							name: "prompt",
 							startedAt: ts,
 							endedAt: ts,
-							inputSummary: text.slice(0, MAX_SUMMARY),
-							attributes: { prompt_id: line.promptId, prompt_length: text.length },
+							inputSummary: isLaterText ? null : text.slice(0, MAX_SUMMARY),
+							attributes: {
+								prompt_id: line.promptId,
+								prompt_length: isLaterText ? null : text.length,
+							},
 						});
 						const title = titleFromPrompt(text);
 						if (title) await provider.setTraceTitle(traceId, title, "prompt");
@@ -323,40 +346,40 @@ export const parseClaudeCode: EventParser = async (events, { provider, apiKeyId 
 				});
 			}
 		} catch (err) {
-			if (isTransientDbError(err)) throw err;
-			// One bad line must not fail the batch: the collector would resend it
-			// and stall on it forever.
-			failed++;
-			log.warn("Claude Code line at {file}:{offset} skipped: {error}", {
-				file: event.file,
-				offset: event.offset,
-				error: err instanceof Error ? err.message : String(err),
-			});
+			skip(`line at ${event.file}:${event.offset}`, err);
 		}
 	}
 
 	for (const w of subagents.values()) {
-		await upsert({
-			traceId: w.traceId,
-			spanId: deterministicSpanId(w.traceId, "subagent", w.agentId),
-			kind: "subagent",
-			name: `subagent/${w.agentId}`,
-			startedAt: w.start,
-			endedAt: w.end,
-			inputSummary: w.prompt?.slice(0, MAX_SUMMARY) ?? null,
-			attributes: { agent_id: w.agentId },
-		});
+		try {
+			await upsert({
+				traceId: w.traceId,
+				spanId: deterministicSpanId(w.traceId, "subagent", w.agentId),
+				kind: "subagent",
+				name: `subagent/${w.agentId}`,
+				startedAt: w.start,
+				endedAt: w.end,
+				inputSummary: w.prompt?.slice(0, MAX_SUMMARY) ?? null,
+				attributes: { agent_id: w.agentId },
+			});
+		} catch (err) {
+			skip(`subagent ${w.agentId}`, err);
+		}
 	}
 
 	for (const t of titles) {
-		if (!allowed.has(t.traceId)) {
-			const existing = await provider.getTrace(t.traceId);
-			allowed.set(t.traceId, existing !== null && canWriteTrace(existing, apiKeyId));
+		try {
+			if (!allowed.has(t.traceId)) {
+				const existing = await provider.getTrace(t.traceId);
+				allowed.set(t.traceId, existing !== null && canWriteTrace(existing, apiKeyId));
+			}
+			if (allowed.get(t.traceId)) await provider.setTraceTitle(t.traceId, t.title, t.source);
+		} catch (err) {
+			skip(`title of ${t.traceId}`, err);
 		}
-		if (allowed.get(t.traceId)) await provider.setTraceTitle(t.traceId, t.title, t.source);
 	}
 
 	for (const traceId of touched) await provider.recomputeTraceTotals(traceId);
 	if (failed > 0) log.warn("Claude Code parser skipped {failed} lines", { failed });
-	return { spans, traces: touched.size };
+	return { spans, traces: touched.size, rejected };
 };

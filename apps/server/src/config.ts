@@ -3,6 +3,7 @@ import { parse } from "smol-toml";
 
 // TOML dotted key → env var name
 const TOML_TO_ENV: Record<string, string> = {
+	"server.host": "HUSK_HOST",
 	"server.port": "HUSK_PORT",
 	"server.db_path": "HUSK_DB_PATH",
 	"server.jwt_secret": "HUSK_JWT_SECRET",

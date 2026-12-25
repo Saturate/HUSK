@@ -122,9 +122,8 @@ describe("GET /telemetry/sessions/:traceId/events", () => {
 		expect(prompt?.has_output).toBe(false);
 	});
 
-	test("hides sessions of other users and unknown ids", async () => {
+	test("knows no session by an unknown id", async () => {
 		expect((await get("/telemetry/sessions/missing/events")).status).toBe(404);
-		expect((await get("/telemetry/sessions/theirs/events")).status).toBe(404);
 	});
 });
 

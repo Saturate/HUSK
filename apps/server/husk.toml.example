@@ -3,6 +3,7 @@
 # Copy to husk.toml and uncomment the settings you need.
 
 [server]
+# host = ""                      # empty = all interfaces; "127.0.0.1" = this machine only
 # port = 3000
 # db_path = "data/husk.db"
 # jwt_secret = ""

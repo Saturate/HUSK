@@ -5,6 +5,7 @@ import type { AppEnv } from "./env.js";
 import { parseEvents } from "./parsers/index.js";
 import { type RawEvent, commitArchive, selectFresh } from "./raw-archive.js";
 import { getTelemetryProviderOrNull } from "./telemetry.js";
+import { ingestForUser } from "./user-ingests.js";
 
 const log = getLogger(["husk", "ingest-events"]);
 
@@ -38,13 +39,19 @@ export async function handleEventsIngest(c: Context<AppEnv>) {
 	// idempotent, so a concurrent resend parsing the same lines is harmless.
 	let spans = 0;
 	let traces = 0;
+	let rejected = 0;
 	const provider = getTelemetryProviderOrNull();
-	if (provider && fresh.length > 0) {
-		const result = await parseEvents(fresh, { provider, apiKeyId: apiKey.id });
-		spans = result.spans;
-		traces = result.traces;
-	}
-	const accepted = commitArchive(apiKey.user_id, fresh);
+	const ingest = await ingestForUser(apiKey.user_id, async () => {
+		if (provider && fresh.length > 0) {
+			const result = await parseEvents(fresh, { provider, apiKeyId: apiKey.id });
+			spans = result.spans;
+			traces = result.traces;
+			rejected = result.rejected;
+		}
+		return commitArchive(apiKey.user_id, fresh);
+	});
+	if (!ingest.ok) return c.json({ error: "User no longer exists." }, 401);
+	const accepted = ingest.value;
 
 	if (accepted.length > 0) {
 		log.info("Events: {accepted} new of {received} from {host} -> {spans} spans", {
@@ -55,11 +62,19 @@ export async function handleEventsIngest(c: Context<AppEnv>) {
 		});
 	}
 
+	if (rejected > 0) {
+		log.warn("{rejected} events from {host} archived only: their sessions belong to another user", {
+			rejected,
+			host,
+		});
+	}
+
 	return c.json({
 		received: events.length,
 		accepted: accepted.length,
 		duplicates: events.length - accepted.length,
 		spans,
 		traces,
+		rejected,
 	});
 }

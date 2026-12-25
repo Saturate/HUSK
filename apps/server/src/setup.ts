@@ -16,7 +16,13 @@ export function setupGuard() {
 			(path === "/setup" && c.req.method === "POST");
 
 		if (count === 0 && isGuardedRoute && !path.startsWith("/setup")) {
-			return c.json({ error: "Server not configured. Visit /setup to create an admin." }, 503);
+			return c.json(
+				{
+					error: "Server not configured. Visit /setup to create an admin.",
+					code: "setup_required",
+				},
+				503,
+			);
 		}
 
 		if (count > 0 && path.startsWith("/setup") && c.req.method === "POST") {

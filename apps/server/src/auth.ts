@@ -22,10 +22,15 @@ import {
 	listUsers,
 	markInviteUsed,
 	revokeApiKey,
+	revokeUserKeys,
 	updateKeyLastUsed,
+	userKeyIds,
 } from "./db.js";
 import type { AppEnv, KeyScope } from "./env.js";
 import { KEY_SCOPES, type UserRole } from "./env.js";
+import { deleteRawFiles } from "./raw-blobs.js";
+import { getTelemetryProviderOrNull } from "./telemetry.js";
+import { withIngestsStopped } from "./user-ingests.js";
 
 export type { ValidatedApiKey } from "./env.js";
 export type { AppEnv } from "./env.js";
@@ -388,7 +393,7 @@ users.post("/", async (c) => {
 	return c.json({ id, username, role }, 201);
 });
 
-users.delete("/:id", (c) => {
+users.delete("/:id", async (c) => {
 	const id = c.req.param("id");
 
 	if (id === c.get("userId")) {
@@ -400,7 +405,12 @@ users.delete("/:id", (c) => {
 		return c.json({ error: "User not found." }, 404);
 	}
 
-	deleteUser(id);
+	revokeUserKeys(id);
+	await withIngestsStopped(id, async () => {
+		await getTelemetryProviderOrNull()?.deleteTraces(userKeyIds(id));
+		await deleteRawFiles(id);
+		deleteUser(id);
+	});
 	return c.json({ id, deleted: true });
 });
 
