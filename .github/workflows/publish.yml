@@ -37,7 +37,7 @@ jobs:
         run: bun run typecheck --filter=@husk/server --filter=@husk/web --filter=@husk/ui --filter=@husk/contracts
 
       - name: Test
-        run: bun run test --filter=@husk/server
+        run: bun run test --filter=@husk/server --filter=@husk/ui
 
   build-and-push:
     needs: test

@@ -77,7 +77,19 @@ and add the team key to `~/.husk/local/credentials.json` (keys never go in `husk
 { "url": "http://127.0.0.1:3210", "apiKey": "husk_...", "targets": { "team": { "apiKey": "husk_..." } } }
 ```
 
-Filters match the git remote resolved from each session's working directory (`owner/repo`, `*` matches anything). Sessions outside a git repository only go to targets without `include_remotes`. OTel exports carry no repository, so a target with `include_remotes` doesn't get them unless you set `relay_otlp = true`.
+Filters match the git remotes of each session's working directory (`owner/repo`, `*` matches anything, upper and lower case are the same):
+
+- `exclude_remotes` checks every remote, so a fork of an excluded repository is held back too.
+- `include_remotes` checks `origin`, or every remote when there is no `origin`.
+- Sessions outside a git repository only go to targets without `include_remotes`. When git can't tell, for example because the folder was deleted, the session is held back. `exclude_paths` matches both the folder a session ran in and the log file itself. Links are followed, and on macOS upper and lower case are the same. A deleted folder is checked through its nearest parent that still exists; when the folder is unknown, a target with path exclusions doesn't get the session.
+
+Some data can't be tied to a repository or folder, so filters hold it back:
+
+- **OTel exports:** a target with any filter doesn't get them unless you set `relay_otlp = true` on it (or under `[collector]` when you use a single server).
+- **Side files** (large tool results, plans): a target with repository filters gets none. With only `exclude_paths`, it gets those that belong to an allowed session.
+- **Skills:** a target with repository filters gets none.
+
+Filters apply to what is sent from now on. They don't remove anything a server already has, and what was held back isn't sent later when you loosen a filter.
 
 Restart the collector (`down`, then `up`) after changing targets. `status` shows each target with its filters.
 

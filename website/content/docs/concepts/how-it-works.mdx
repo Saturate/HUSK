@@ -29,4 +29,4 @@ The plugin decides **how** to capture and retrieve context. The server just stor
 
 1. **Store**: Client sends text → HUSK embeds it via Ollama → stores in SQLite + Qdrant
 2. **Search**: Client sends query → HUSK embeds query → Qdrant finds similar vectors → HUSK returns matched memories
-3. **Session tracking**: The Claude Code plugin sends observations (prompts, tool usage, files modified) → HUSK records them → later sessions can review past work via `session_context` and `get_session_detail`
+3. **Session tracking**: `husk-collector` ships the session logs of Claude Code, Codex, OpenCode and pi → HUSK records prompts, turns and tool calls → later sessions can review past work via `session_context` and `get_session_detail`

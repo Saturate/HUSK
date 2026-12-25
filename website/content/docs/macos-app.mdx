@@ -17,11 +17,11 @@ Each release also has a DMG. The app is signed ad hoc, not notarized, so a DMG d
 
 ## First run
 
-**Run HUSK on this Mac** installs the server the way `husk init` does: the release tarball into `~/.husk/server`, its dependencies (a few hundred MB) with the Bun runtime that ships in the app, and a login item that runs it on port 3000. The app creates the admin account and keeps its password in `~/.husk/admin.txt` for signing in to `http://127.0.0.1:3000` from a browser.
+**Run HUSK on this Mac** installs the server the way `husk init` does: the release tarball into `~/.husk/server`, its dependencies (a few hundred MB) with the Bun runtime that ships in the app, and a login item that runs it on port 3000, reachable from this Mac only. The app creates the admin account and keeps its password in `~/.husk/admin.txt` for signing in to `http://127.0.0.1:3000` from a browser.
 
 **Connect to a server** needs the server's URL and an API key that allows both "Send telemetry" and "Read your data". Create one under **API Keys** on the server. The key stays in the app's Rust side; the window never sees it.
 
-Either way the app installs `husk-collector` in `~/.husk/bin` and runs it at login, also while the app is closed.
+**Run HUSK on this Mac** also installs `husk-collector` in `~/.husk/bin` and runs it at login, also while the app is closed. After **Connect to a server**, install it from the Collector page.
 
 ## Collector page
 
@@ -29,7 +29,7 @@ Either way the app installs `husk-collector` in `~/.husk/bin` and runs it at log
 - Each tool: found on this Mac or not, files and files with unsent data, and a switch to stop collecting it.
 - Claude Code: the changes that send its OpenTelemetry to the collector, applied after you confirm. The old `settings.json` is kept as a backup.
 
-The collector also lists your Claude Code skills for the Skills page: name, description, line count and broken links, never the text of a skill. Excluded paths are left out, and so are servers limited to certain repositories.
+The collector also lists your Claude Code skills for the Skills page: name, description, line count and broken links, never the text of a skill. Excluded paths are left out, and servers with repository filters don't get the list.
 
 **Disconnect** forgets the server and stops the collector.
 
