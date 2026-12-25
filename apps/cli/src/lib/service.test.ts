@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { launchdPlist, systemdUnit } from "./service.js";
+import { launchdPlist, systemdUnit, unitEnvironment } from "./service.js";
 import { paths } from "./paths.js";
 
 describe("launchdPlist", () => {
@@ -77,8 +77,18 @@ describe("systemdUnit", () => {
 		expect(unit).toContain(`WorkingDirectory=${paths.serverApp}`);
 	});
 
+	test("a refresh keeps the variables the service already had, spaces included", () => {
+		const first = systemdUnit(bunPath, "/old.toml", { HUSK_DB_PATH: "/my data/husk.db" });
+		const next = systemdUnit(bunPath, configPath, unitEnvironment(first));
+		expect(unitEnvironment(next)).toEqual({
+			HUSK_DB_PATH: "/my data/husk.db",
+			HUSK_CONFIG: configPath,
+		});
+		expect(unitEnvironment("Environment=HUSK_CONFIG=/a.toml")).toEqual({ HUSK_CONFIG: "/a.toml" });
+	});
+
 	test("Environment sets HUSK_CONFIG", () => {
-		expect(unit).toContain(`Environment=HUSK_CONFIG=${configPath}`);
+		expect(unit).toContain(`Environment="HUSK_CONFIG=${configPath}"`);
 	});
 
 	test("Restart is on-failure", () => {

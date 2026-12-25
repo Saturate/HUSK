@@ -4,6 +4,7 @@ import * as p from "@clack/prompts";
 import { ensureBun } from "../lib/bun.js";
 import {
 	type HuskConfig,
+	readConfig,
 	writeConfig,
 	defaultConfig,
 } from "../lib/config-writer.js";
@@ -132,6 +133,12 @@ async function remoteSetup() {
 // ── Local mode: full wizard (same as before) ────────────────────────
 
 async function localSetup() {
+	const dbPath = readConfig()?.server?.db_path ?? paths.dbPath;
+	if (existsSync(dbPath)) {
+		throw new Error(
+			`HUSK is already set up here (${dbPath}). Use \`husk config\` to change it, \`husk collector\` to add the collector or \`husk --update\` to update.`,
+		);
+	}
 	const bunPath = await ensureBun();
 	await ensureServer(bunPath);
 	await advancedLocalSetup(bunPath);

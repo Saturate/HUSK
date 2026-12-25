@@ -2,7 +2,7 @@
 # No Bun, no config, no data, no server — true clean slate.
 # The CLI will: install Bun, download server from GitHub, configure, start.
 #
-# Build:  docker build -f cli/test/Dockerfile.fresh -t husk-fresh .
+# Build:  docker build -f apps/cli/test/Dockerfile.fresh -t husk-fresh .
 # Run:    docker run -it --rm -p 3000:3000 husk-fresh
 #
 # Then inside the container, run:
@@ -23,14 +23,18 @@ RUN apt-get update && apt-get install -y curl && \
 WORKDIR /app
 
 COPY package.json bun.lock ./
-COPY server/package.json server/package.json
-COPY cli/package.json cli/package.json
+COPY apps/server/package.json apps/server/package.json
+COPY apps/web/package.json apps/web/package.json
+COPY apps/desktop/package.json apps/desktop/package.json
+COPY apps/cli/package.json apps/cli/package.json
+COPY packages/ui/package.json packages/ui/package.json
+COPY packages/contracts/package.json packages/contracts/package.json
 COPY plugins/claude-code/package.json plugins/claude-code/package.json
-RUN mkdir -p website && echo '{"name":"@husk/website","private":true}' > website/package.json
-RUN bun install --no-save
+COPY website/package.json website/package.json
+RUN bun install --frozen-lockfile
 
-COPY cli/ cli/
-RUN cd cli && npx tsup
+COPY apps/cli/ apps/cli/
+RUN cd apps/cli && bun run build
 
 # ── Stage 2: Fresh machine (nothing pre-staged) ─────────────
 FROM debian:bookworm-slim
@@ -43,7 +47,7 @@ RUN apt-get update && \
     rm -rf /var/lib/apt/lists/*
 
 # Install the husk CLI globally (simulates `npm i -g husk` / `npx husk`)
-COPY --from=build-cli /app/cli/dist/bin.js /usr/local/lib/husk/bin.js
+COPY --from=build-cli /app/apps/cli/dist/bin.js /usr/local/lib/husk/bin.js
 RUN echo '#!/usr/bin/env node' > /usr/local/bin/husk && \
     echo 'import "/usr/local/lib/husk/bin.js";' >> /usr/local/bin/husk && \
     chmod +x /usr/local/bin/husk

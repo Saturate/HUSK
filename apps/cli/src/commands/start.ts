@@ -23,7 +23,7 @@ import {
 	startServerForeground,
 	waitForHealth,
 } from "../lib/server.js";
-import { installService, hasService, startService } from "../lib/service.js";
+import { hasService, installService, refreshService, serviceEnvironment } from "../lib/service.js";
 import { banner, isInteractive, handleCancel } from "../lib/ui.js";
 
 export async function startCommand(opts: { foreground?: boolean }) {
@@ -81,7 +81,9 @@ export async function startCommand(opts: { foreground?: boolean }) {
 	}
 
 	const config = readConfig(configPath);
-	const port = config?.server?.port ?? 3000;
+	const port = Number(
+		(hasService() && !opts.foreground ? serviceEnvironment().HUSK_PORT : undefined) ?? config?.server?.port ?? 3000,
+	);
 
 	// 5. Start server
 	if (opts.foreground) {
@@ -110,7 +112,7 @@ export async function startCommand(opts: { foreground?: boolean }) {
 	// Daemon mode
 	if (hasService()) {
 		p.log.info("Starting via OS service...");
-		startService();
+		refreshService(bunPath, paths.config);
 	} else {
 		p.log.info(`Starting HUSK daemon on port ${port}...`);
 		const pid = startServerDaemon(bunPath, configPath);

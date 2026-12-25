@@ -1,11 +1,14 @@
-import { execSync } from "node:child_process";
-import { existsSync, mkdirSync, writeFileSync, unlinkSync } from "node:fs";
+import { execFileSync, execSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync, unlinkSync } from "node:fs";
 import { dirname } from "node:path";
 import { platform } from "node:os";
 import * as p from "@clack/prompts";
+import { z } from "zod";
 import { paths } from "./paths.js";
 
 const LABEL = "io.husk.server";
+
+type Environment = Record<string, string>;
 
 export function escapeXml(s: string): string {
 	return s
@@ -15,8 +18,14 @@ export function escapeXml(s: string): string {
 		.replace(/"/g, "&quot;");
 }
 
-export function launchdPlist(bunPath: string, configPath: string): string {
+export function launchdPlist(bunPath: string, configPath: string, kept: Environment = {}): string {
 	const serverDir = paths.serverApp;
+	const variables = Object.entries({ ...kept, HUSK_CONFIG: configPath })
+		.map(
+			([name, value]) =>
+				`\t\t<key>${escapeXml(name)}</key>\n\t\t<string>${escapeXml(value)}</string>`,
+		)
+		.join("\n");
 	return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -33,8 +42,7 @@ export function launchdPlist(bunPath: string, configPath: string): string {
 	<string>${escapeXml(serverDir)}</string>
 	<key>EnvironmentVariables</key>
 	<dict>
-		<key>HUSK_CONFIG</key>
-		<string>${escapeXml(configPath)}</string>
+${variables}
 	</dict>
 	<key>RunAtLoad</key>
 	<true/>
@@ -48,15 +56,18 @@ export function launchdPlist(bunPath: string, configPath: string): string {
 </plist>`;
 }
 
-export function systemdUnit(bunPath: string, configPath: string): string {
+export function systemdUnit(bunPath: string, configPath: string, kept: Environment = {}): string {
 	const serverDir = paths.serverApp;
+	const variables = Object.entries({ ...kept, HUSK_CONFIG: configPath })
+		.map(([name, value]) => `Environment="${name}=${value}"`)
+		.join("\n");
 	return `[Unit]
 Description=HUSK Memory Server
 
 [Service]
 ExecStart=${bunPath} run src/index.ts
 WorkingDirectory=${serverDir}
-Environment=HUSK_CONFIG=${configPath}
+${variables}
 Restart=on-failure
 StandardOutput=append:${paths.log}
 StandardError=append:${paths.log}
@@ -65,15 +76,48 @@ StandardError=append:${paths.log}
 WantedBy=default.target`;
 }
 
-export function installService(bunPath: string, configPath: string): boolean {
+export function plistEnvironment(path: string): Environment {
+	const json = execFileSync("plutil", ["-convert", "json", "-o", "-", path], { encoding: "utf-8" });
+	return (
+		z
+			.object({ EnvironmentVariables: z.record(z.string(), z.string()).optional() })
+			.parse(JSON.parse(json)).EnvironmentVariables ?? {}
+	);
+}
+
+export function unitEnvironment(unit: string): Environment {
+	const entries = [...unit.matchAll(/^Environment="?([A-Za-z_]\w*)=(.*?)"?$/gm)];
+	return Object.fromEntries(entries.map(([, name = "", value = ""]) => [name, value]));
+}
+
+export function installedEnvironment(plist: string, unit: string): Environment {
+	if (existsSync(plist)) return plistEnvironment(plist);
+	if (existsSync(unit)) return unitEnvironment(readFileSync(unit, "utf-8"));
+	return {};
+}
+
+/** Variables the installed service runs with. The macOS app keeps its database path, host and port only here. */
+export function serviceEnvironment(): Environment {
+	return installedEnvironment(paths.launchdPlist, paths.systemdUnit);
+}
+
+export function refreshService(bunPath: string, configPath: string): boolean {
+	return installService(bunPath, configPath, serviceEnvironment());
+}
+
+export function installService(
+	bunPath: string,
+	configPath: string,
+	kept: Environment = {},
+): boolean {
 	const os = platform();
 
 	try {
 		if (os === "darwin") {
-			return installLaunchd(bunPath, configPath);
+			return installLaunchd(bunPath, configPath, kept);
 		}
 		if (os === "linux") {
-			return installSystemd(bunPath, configPath);
+			return installSystemd(bunPath, configPath, kept);
 		}
 		p.log.warning(
 			`OS service not supported on ${os}. Use --foreground or manage the process manually.`,
@@ -115,23 +159,24 @@ export function launchctlBootstrap(plistPath: string): void {
 	}
 }
 
-function installLaunchd(bunPath: string, configPath: string): boolean {
+function installLaunchd(bunPath: string, configPath: string, kept: Environment): boolean {
 	if (existsSync(paths.launchdPlist)) {
 		launchctlBootout(paths.launchdPlist);
 	}
 
 	mkdirSync(dirname(paths.launchdPlist), { recursive: true });
-	writeFileSync(paths.launchdPlist, launchdPlist(bunPath, configPath));
+	writeFileSync(paths.launchdPlist, launchdPlist(bunPath, configPath, kept));
 	launchctlBootstrap(paths.launchdPlist);
 	p.log.success("Installed launchd service (starts on boot)");
 	return true;
 }
 
-function installSystemd(bunPath: string, configPath: string): boolean {
+function installSystemd(bunPath: string, configPath: string, kept: Environment): boolean {
 	mkdirSync(dirname(paths.systemdUnit), { recursive: true });
-	writeFileSync(paths.systemdUnit, systemdUnit(bunPath, configPath));
+	writeFileSync(paths.systemdUnit, systemdUnit(bunPath, configPath, kept));
 	execSync("systemctl --user daemon-reload", { stdio: "pipe" });
-	execSync("systemctl --user enable --now husk", { stdio: "pipe" });
+	execSync("systemctl --user enable husk", { stdio: "pipe" });
+	execSync("systemctl --user restart husk", { stdio: "pipe" });
 	p.log.success("Installed systemd service (starts on boot)");
 	return true;
 }
@@ -154,23 +199,6 @@ export function uninstallService(): boolean {
 		}
 	} catch {
 		// Best effort
-	}
-	return false;
-}
-
-export function startService(): boolean {
-	const os = platform();
-	try {
-		if (os === "darwin" && existsSync(paths.launchdPlist)) {
-			launchctlBootstrap(paths.launchdPlist);
-			return true;
-		}
-		if (os === "linux" && existsSync(paths.systemdUnit)) {
-			execSync("systemctl --user start husk", { stdio: "pipe" });
-			return true;
-		}
-	} catch {
-		// Not installed
 	}
 	return false;
 }

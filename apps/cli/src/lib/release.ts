@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { renameSync, rmSync, writeFileSync } from "node:fs";
+import { z } from "zod";
 
 const GITHUB_REPO = "Saturate/HUSK";
 
@@ -19,23 +20,31 @@ export function assetUrl(tag: string, name: string): string {
 	return `${base.replace(/\/+$/, "")}/${tag}/${name}`;
 }
 
-/** The release to install: HUSK_VERSION if set, else the latest release. */
+const releasesSchema = z.array(
+	z.object({ tag_name: z.string(), draft: z.boolean(), prerelease: z.boolean() }),
+);
+
+/** The CLI is released from the same repository as `cli/v*`, so GitHub's "latest" can be the wrong product. */
+export function newestServerTag(releases: z.infer<typeof releasesSchema>): string | null {
+	const newest = releases.find((r) => !r.draft && !r.prerelease && /^v\d/.test(r.tag_name));
+	return newest?.tag_name ?? null;
+}
+
+/** The release to install: HUSK_VERSION if set, else the newest server release. */
 export async function resolveReleaseTag(): Promise<string> {
 	const pinned = process.env.HUSK_VERSION;
 	if (pinned) return pinned.startsWith("v") ? pinned : `v${pinned}`;
-	const res = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/releases/latest`, {
+	const res = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/releases?per_page=100`, {
 		headers: { Accept: "application/vnd.github+json" },
 	});
 	if (!res.ok) {
 		throw new Error(
-			`Could not find the latest HUSK release (GitHub answered ${res.status}). Set HUSK_VERSION to pick one.`,
+			`Could not list HUSK releases (GitHub answered ${res.status}). Set HUSK_VERSION to pick one.`,
 		);
 	}
-	const body: unknown = await res.json();
-	if (typeof body === "object" && body !== null && "tag_name" in body && typeof body.tag_name === "string") {
-		return body.tag_name;
-	}
-	throw new Error("GitHub's latest-release response has no tag_name");
+	const tag = newestServerTag(releasesSchema.parse(await res.json()));
+	if (!tag) throw new Error("HUSK has no server release yet. Set HUSK_VERSION to pick one.");
+	return tag;
 }
 
 /** The hash from a `shasum -a 256` line. */

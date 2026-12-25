@@ -1,6 +1,7 @@
 import * as p from "@clack/prompts";
 import { LONG_RETENTION_DAYS, claudeSettings } from "../lib/claude-settings.js";
 import { installCollector, installCollectorService } from "../lib/collector.js";
+import { pointCollectorAt, readCredentials } from "../lib/credentials.js";
 import { resolveReleaseTag } from "../lib/release.js";
 import { handleCancel } from "../lib/ui.js";
 
@@ -19,6 +20,8 @@ export async function setupCollector(tag?: string): Promise<boolean> {
 
 	try {
 		if (!(await installCollector(tag ?? (await resolveReleaseTag())))) return false;
+		const server = readCredentials()?.url;
+		if (server) pointCollectorAt(server);
 	} catch (err) {
 		p.log.warning(`Could not install husk-collector: ${err instanceof Error ? err.message : err}`);
 		return false;

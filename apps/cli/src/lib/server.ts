@@ -26,6 +26,11 @@ export function isServerDownloaded(): boolean {
 	return existsSync(join(paths.serverApp, "src", "index.ts"));
 }
 
+export function recordInstalledVersion(tag: string): void {
+	const info: VersionInfo = { version: tag, downloadedAt: new Date().toISOString() };
+	writeFileSync(paths.version, JSON.stringify(info, null, 2));
+}
+
 /** The installed server's release tag, so the collector matches it. */
 export function readInstalledVersion(): string | undefined {
 	return readVersionInfo()?.version;
@@ -65,14 +70,13 @@ export async function downloadServer(tag: string): Promise<void> {
 				stdio: "pipe",
 			});
 			unlinkSync(tarPath);
+			rmSync(paths.version, { force: true });
 			rmSync(paths.server, { recursive: true, force: true });
 			renameSync(staging, paths.server);
 		} catch (error) {
 			rmSync(staging, { recursive: true, force: true });
 			throw error;
 		}
-		const info: VersionInfo = { version: tag, downloadedAt: new Date().toISOString() };
-		writeFileSync(paths.version, JSON.stringify(info, null, 2));
 	});
 }
 
@@ -91,16 +95,16 @@ export async function installServerDeps(bunPath: string): Promise<void> {
 }
 
 export async function ensureServer(bunPath: string): Promise<void> {
-	if (isServerDownloaded()) {
-		const info = readVersionInfo();
-		if (info) {
-			p.log.success(`Server ${info.version} ready`);
-		}
+	const installed = readInstalledVersion();
+	if (isServerDownloaded() && installed) {
+		p.log.success(`Server ${installed} ready`);
 		return;
 	}
 
-	await downloadServer(await resolveReleaseTag());
+	const tag = await resolveReleaseTag();
+	await downloadServer(tag);
 	await installServerDeps(bunPath);
+	recordInstalledVersion(tag);
 	p.log.success("Server downloaded and ready");
 }
 

@@ -2,12 +2,12 @@
 # Tests the full flow: build CLI → start server → setup admin → health check → stop
 #
 # Build context must be the repo root:
-#   docker build -f cli/test/Dockerfile.e2e -t husk-cli-e2e .
+#   docker build -f apps/cli/test/Dockerfile.e2e -t husk-cli-e2e .
 
 FROM oven/bun:1-debian AS base
 
 # Node is needed for the CLI (it's a Node package)
-RUN apt-get update && apt-get install -y curl && \
+RUN apt-get update && apt-get install -y curl git && \
     curl -fsSL https://deb.nodesource.com/setup_22.x | bash - && \
     apt-get install -y nodejs && \
     rm -rf /var/lib/apt/lists/*
@@ -15,47 +15,38 @@ RUN apt-get update && apt-get install -y curl && \
 WORKDIR /app
 
 # ── Install workspace deps ───────────────────────────────────
-# website/ is in .dockerignore, so create a stub for bun workspace resolution
 COPY package.json bun.lock ./
-COPY server/package.json server/package.json
+COPY apps/server/package.json apps/server/package.json
 COPY apps/web/package.json apps/web/package.json
+COPY apps/desktop/package.json apps/desktop/package.json
+COPY apps/cli/package.json apps/cli/package.json
 COPY packages/ui/package.json packages/ui/package.json
-COPY cli/package.json cli/package.json
+COPY packages/contracts/package.json packages/contracts/package.json
 COPY plugins/claude-code/package.json plugins/claude-code/package.json
-RUN mkdir -p website && echo '{"name":"@husk/website","private":true}' > website/package.json
-RUN bun install --no-save
+COPY website/package.json website/package.json
+RUN bun install --frozen-lockfile
 
 # Web UI build
 COPY biome.json ./
-COPY server/ server/
-COPY packages/ui/ packages/ui/
+COPY apps/server/ apps/server/
+COPY packages/ packages/
 COPY apps/web/ apps/web/
 RUN cd apps/web && bun run build
 
 # ── Build CLI ────────────────────────────────────────────────
-COPY cli/ cli/
-RUN cd cli && npx tsup
+COPY apps/cli/ apps/cli/
+RUN cd apps/cli && bun run build && npm install -g .
 
 # ── Pre-stage server where CLI expects it (~/.husk/server/) ──
 # The CLI normally downloads a release tarball here.
-# We simulate that by copying the repo contents.
-RUN mkdir -p /root/.husk/server && \
-    cp -r /app/server /root/.husk/server/server && \
-    mkdir -p /root/.husk/server/apps/web && \
-    cp -r /app/apps/web/dist /root/.husk/server/apps/web/dist && \
-    cp /app/package.json /root/.husk/server/package.json && \
-    cp /app/bun.lock /root/.husk/server/bun.lock && \
-    mkdir -p /root/.husk/server/node_modules && \
-    cp -r /app/node_modules /root/.husk/server/node_modules && \
+# We build that same tarball here.
+COPY scripts/package-server.sh scripts/package-server.sh
+RUN git init -q && git add -A '*package.json' && scripts/package-server.sh e2e && \
+    mkdir -p /root/.husk/server && \
+    tar -xzf dist/husk-server-e2e.tar.gz --strip-components=1 -C /root/.husk/server && \
+    cd /root/.husk/server && bun install --frozen-lockfile --production --filter @husk/server && \
     echo '{"version":"e2e-test","downloadedAt":"2026-01-01T00:00:00Z"}' > /root/.husk/version.json
 
-# Pre-install server deps in the staged location
-RUN cd /root/.husk/server/server && bun install --frozen-lockfile
+WORKDIR /root
 
-# ── Copy test script ────────────────────────────────────────
-COPY cli/test/e2e.sh /app/cli/test/e2e.sh
-RUN chmod +x /app/cli/test/e2e.sh
-
-WORKDIR /app/cli
-
-CMD ["/app/cli/test/e2e.sh"]
+CMD ["bash", "/app/apps/cli/test/e2e.sh"]

@@ -57,7 +57,7 @@ mock.module("./paths.js", () => ({
 	},
 }));
 
-const { isFirstRun, setupAdmin, readCredentials } = await import(
+const { isFirstRun, setupAdmin, readCredentials, saveCredentials } = await import(
 	"./credentials.js"
 );
 
@@ -308,5 +308,26 @@ describe("setupAdmin", () => {
 		expect(
 			setupAdmin("http://localhost:3000", "admin", "pass"),
 		).rejects.toThrow();
+	});
+});
+
+describe("saveCredentials", () => {
+	test("keeps the keys of other collector targets and drops the old default key", () => {
+		const file = join(tempDir, "credentials.json");
+		writeFileSync(
+			file,
+			JSON.stringify({
+				url: "http://old",
+				apiKey: "husk_old",
+				targets: { default: { apiKey: "husk_old" }, team: { apiKey: "husk_team" } },
+			}),
+		);
+		saveCredentials({ url: "http://new", apiKey: "husk_new" });
+		expect(JSON.parse(readFileSync(file, "utf-8"))).toEqual({
+			url: "http://new",
+			apiKey: "husk_new",
+			targets: { team: { apiKey: "husk_team" } },
+		});
+		unlinkSync(file);
 	});
 });

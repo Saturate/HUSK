@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { randomBytes } from "node:crypto";
@@ -24,11 +25,39 @@ export function readCredentials(): Credentials | null {
 	}
 }
 
+const otherTargetsSchema = z.object({ targets: z.record(z.string(), z.unknown()) });
+
+/** Keys of extra collector targets, which only the user can restore. */
+function otherTargets(): { targets?: Record<string, unknown> } {
+	if (!existsSync(paths.credentials)) return {};
+	const saved = otherTargetsSchema.safeParse(JSON.parse(readFileSync(paths.credentials, "utf-8")));
+	if (!saved.success) return {};
+	const { default: _replaced, ...targets } = saved.data.targets;
+	return Object.keys(targets).length > 0 ? { targets } : {};
+}
+
+/** Makes husk.toml name the server the key belongs to; its URL wins over the one in credentials.json. */
+export function pointCollectorAt(url: string): void {
+	if (!existsSync(paths.collector)) return;
+	execFileSync(paths.collector, ["point-server", url], {
+		stdio: "pipe",
+		env: { ...process.env, HUSK_HOME: paths.home },
+	});
+}
+
 /** Owner-only: the file holds the API key. */
 export function saveCredentials(creds: Credentials): void {
-	mkdirSync(dirname(paths.credentials), { recursive: true });
-	writeFileSync(paths.credentials, JSON.stringify(creds, null, 2), { mode: 0o600 });
-	chmodSync(paths.credentials, 0o600);
+	const content = JSON.stringify({ ...creds, ...otherTargets() }, null, 2);
+	const config = existsSync(paths.config) ? readFileSync(paths.config) : null;
+	pointCollectorAt(creds.url);
+	try {
+		mkdirSync(dirname(paths.credentials), { recursive: true });
+		writeFileSync(paths.credentials, content, { mode: 0o600 });
+		chmodSync(paths.credentials, 0o600);
+	} catch (err) {
+		if (config) writeFileSync(paths.config, config);
+		throw err;
+	}
 }
 
 function generatePassword(): string {

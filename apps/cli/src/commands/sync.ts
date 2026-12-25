@@ -199,7 +199,7 @@ export async function syncCommand(opts?: { dryRun?: boolean }) {
 
 function runBackfill(dryRun: boolean): void {
 	if (!isCollectorInstalled()) {
-		p.log.info("husk-collector isn't installed, so session logs weren't synced. Run `husk init` to add it.");
+		p.log.info("husk-collector isn't installed, so session logs weren't synced. Run `husk collector` to add it.");
 		return;
 	}
 	p.log.step(dryRun ? "Counting unsent session logs..." : "Sending unsent session logs...");

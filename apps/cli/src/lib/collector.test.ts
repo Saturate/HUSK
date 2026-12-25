@@ -12,10 +12,19 @@ describe("collector service files", () => {
 		expect(plist).toContain(`<string>${paths.collectorLog}</string>`);
 	});
 
+	test("both keep the shell's agent folders, which login services don't inherit", () => {
+		const env = { CODEX_HOME: "/data/my codex", UNRELATED: "x" };
+		expect(collectorLaunchdPlist(env)).toContain(
+			"<key>CODEX_HOME</key>\n\t\t<string>/data/my codex</string>",
+		);
+		expect(collectorSystemdUnit(env)).toContain('Environment="CODEX_HOME=/data/my codex"');
+		expect(collectorLaunchdPlist(env)).not.toContain("UNRELATED");
+	});
+
 	test("systemd runs the same command and restarts on failure", () => {
 		const unit = collectorSystemdUnit();
 		expect(unit).toContain(`ExecStart=${paths.collector} run`);
-		expect(unit).toContain(`Environment=HUSK_HOME=${paths.home}`);
+		expect(unit).toContain(`Environment="HUSK_HOME=${paths.home}"`);
 		expect(unit).toContain("Restart=on-failure");
 	});
 });

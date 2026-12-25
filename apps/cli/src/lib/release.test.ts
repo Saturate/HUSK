@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { assetUrl, collectorTarget, downloadVerified, parseChecksum } from "./release.js";
+import { assetUrl, collectorTarget, downloadVerified, newestServerTag, parseChecksum } from "./release.js";
 
 describe("collectorTarget", () => {
 	test("maps the four released platforms", () => {
@@ -23,6 +23,31 @@ describe("assetUrl", () => {
 		expect(assetUrl("v1.2.0", "husk-server-1.2.0.tar.gz")).toBe(
 			"https://github.com/Saturate/HUSK/releases/download/v1.2.0/husk-server-1.2.0.tar.gz",
 		);
+	});
+});
+
+describe("newestServerTag", () => {
+	const release = (tag_name: string, over = {}) => ({
+		tag_name,
+		draft: false,
+		prerelease: false,
+		...over,
+	});
+
+	test("skips CLI releases, drafts and prereleases", () => {
+		expect(
+			newestServerTag([
+				release("cli/v0.3.0"),
+				release("v1.3.0", { draft: true }),
+				release("v1.3.0-rc.1", { prerelease: true }),
+				release("v1.2.0"),
+				release("v1.1.0"),
+			]),
+		).toBe("v1.2.0");
+	});
+
+	test("finds nothing when only the CLI was released", () => {
+		expect(newestServerTag([release("cli/v0.2.3")])).toBeNull();
 	});
 });
 

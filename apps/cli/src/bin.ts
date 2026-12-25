@@ -1,5 +1,6 @@
 import { startCommand } from "./commands/start.js";
 import { initCommand } from "./commands/init.js";
+import { collectorCommand } from "./commands/collector.js";
 import { configCommand } from "./commands/config.js";
 import { stopCommand } from "./commands/stop.js";
 import { statusCommand } from "./commands/status.js";
@@ -32,6 +33,7 @@ Usage: npx husk [command] [options]
 Commands:
   (default)      Start HUSK (simple or advanced setup on first run)
   init           Interactive wizard: local install or connect to remote server
+  collector      Add the session collector to an existing setup
   deploy         Generate a deployment prompt for your AI assistant
   server-setup   Set up a fresh remote server (create admin + API key)
   config         View/edit existing husk.toml interactively
@@ -42,7 +44,7 @@ Commands:
 
 Options:
   --foreground   Run server in foreground (for debugging)
-  --update       Re-download server from latest release
+  --update       Install the newest server and collector release
   --help, -h     Show this help
   --version, -v  Show version
 
@@ -74,6 +76,9 @@ async function main() {
 		switch (command) {
 			case "init":
 				await initCommand();
+				break;
+			case "collector":
+				await collectorCommand();
 				break;
 			case "deploy":
 				await deployCommand();
