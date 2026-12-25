@@ -1,9 +1,8 @@
 use std::path::{Path, PathBuf};
 
-use anyhow::Result;
 use serde::Deserialize;
 
-use super::{FileSource, LineHint};
+use super::{Discovered, FileSource, LineHint};
 
 /// `~/.claude/history.jsonl`: every prompt typed in any project, including
 /// sessions whose transcripts Claude Code has since cleaned up. Archived raw
@@ -33,9 +32,16 @@ impl FileSource for ClaudeHistory {
         &self.root
     }
 
-    fn discover(&self) -> Result<Vec<PathBuf>> {
+    fn carries_cwd(&self) -> bool {
+        false
+    }
+
+    fn discover(&self) -> Discovered {
         let path = self.root.join("history.jsonl");
-        Ok(if path.is_file() { vec![path] } else { vec![] })
+        Discovered {
+            files: if path.is_file() { vec![path] } else { vec![] },
+            ..Discovered::default()
+        }
     }
 
     /// Each line names its own project directory.
@@ -57,9 +63,9 @@ mod tests {
     fn finds_history_and_reads_the_project_per_line() {
         let dir = tempfile::tempdir().unwrap();
         let src = ClaudeHistory::new(dir.path().to_path_buf());
-        assert!(src.discover().unwrap().is_empty());
+        assert!(src.discover().files.is_empty());
         std::fs::write(dir.path().join("history.jsonl"), "").unwrap();
-        assert_eq!(src.discover().unwrap(), [dir.path().join("history.jsonl")]);
+        assert_eq!(src.discover().files, [dir.path().join("history.jsonl")]);
         assert_eq!(
             src.hint(r#"{"display":"hi","project":"/w/app"}"#)
                 .cwd

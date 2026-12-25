@@ -6,21 +6,33 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
+use reqwest::Url;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-pub const RELAY_ENDPOINT: &str = "http://127.0.0.1:4318";
 /// Claude Code's default: transcripts older than this are deleted.
 const DEFAULT_CLEANUP_DAYS: i64 = 30;
 const MIN_RETENTION_DAYS: i64 = 365;
 pub const LONG_RETENTION_DAYS: i64 = 3650;
 
-const OTEL_ENV: [(&str, &str); 7] = [
+const ENDPOINT: &str = "OTEL_EXPORTER_OTLP_ENDPOINT";
+const SIGNAL_ENDPOINTS: [&str; 3] = [
+    "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT",
+    "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT",
+    "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+];
+
+const SIGNAL_PROTOCOLS: [&str; 3] = [
+    "OTEL_EXPORTER_OTLP_LOGS_PROTOCOL",
+    "OTEL_EXPORTER_OTLP_METRICS_PROTOCOL",
+    "OTEL_EXPORTER_OTLP_TRACES_PROTOCOL",
+];
+
+const OTEL_ENV: [(&str, &str); 6] = [
     ("CLAUDE_CODE_ENABLE_TELEMETRY", "1"),
     ("OTEL_LOGS_EXPORTER", "otlp"),
     ("OTEL_METRICS_EXPORTER", "otlp"),
     ("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf"),
-    ("OTEL_EXPORTER_OTLP_ENDPOINT", RELAY_ENDPOINT),
     ("OTEL_LOG_USER_PROMPTS", "1"),
     ("OTEL_LOG_TOOL_DETAILS", "1"),
 ];
@@ -48,11 +60,22 @@ pub struct Plan {
 }
 
 pub fn settings_path() -> Result<PathBuf> {
-    if let Some(dir) = std::env::var_os("CLAUDE_CONFIG_DIR") {
-        return Ok(PathBuf::from(dir).join("settings.json"));
-    }
-    let home = std::env::var_os("HOME").context("HOME is not set")?;
-    Ok(PathBuf::from(home).join(".claude").join("settings.json"))
+    Ok(crate::config::claude_dir()?.join("settings.json"))
+}
+
+fn is_relay(endpoint: &str, relay: &str) -> bool {
+    let (Ok(endpoint), Ok(relay)) = (Url::parse(endpoint), Url::parse(relay)) else {
+        return false;
+    };
+    let is_same_host =
+        endpoint.host_str() == Some("localhost") || endpoint.host_str() == relay.host_str();
+    is_same_host
+        && endpoint.scheme() == relay.scheme()
+        && endpoint.port_or_known_default() == relay.port_or_known_default()
+}
+
+fn is_relay_base(endpoint: &str, relay: &str) -> bool {
+    is_relay(endpoint, relay) && Url::parse(endpoint).is_ok_and(|url| url.path() == "/")
 }
 
 fn read(path: &Path) -> Result<Value> {
@@ -71,41 +94,51 @@ fn read(path: &Path) -> Result<Value> {
 }
 
 /// What would change in `current`. Never replaces an OTel endpoint set
-/// elsewhere or raises retention unless `choices` says so.
-pub fn plan(current: Value, choices: Choices, path: PathBuf) -> Result<Plan> {
+/// elsewhere or raises retention unless `choices` says so. While OTel goes
+/// elsewhere, nothing about it changes: turning on prompt export would send
+/// the prompts there.
+pub fn plan(current: Value, choices: Choices, path: PathBuf, relay: &str) -> Result<Plan> {
     let Value::Object(mut settings) = current else {
         bail!("Claude Code settings must be a JSON object");
     };
     let mut changes = Vec::new();
 
-    let mut env = match settings.remove("env") {
-        Some(Value::Object(env)) => env,
+    let mut env = match settings.get("env") {
+        Some(Value::Object(env)) => env.clone(),
         Some(_) => bail!("settings.env is not an object"),
         None => Map::new(),
     };
-    let other_endpoint = env
-        .get("OTEL_EXPORTER_OTLP_ENDPOINT")
-        .and_then(Value::as_str)
-        .filter(|e| *e != RELAY_ENDPOINT)
+    let other_endpoint = std::iter::once(ENDPOINT)
+        .chain(SIGNAL_ENDPOINTS)
+        .filter_map(|key| env.get(key).and_then(Value::as_str))
+        .find(|e| !e.is_empty() && !is_relay(e, relay))
         .map(str::to_string);
-    for (key, value) in OTEL_ENV {
-        if key == "OTEL_EXPORTER_OTLP_ENDPOINT"
-            && other_endpoint.is_some()
-            && !choices.replace_endpoint
-        {
-            continue;
+    if other_endpoint.is_none() || choices.replace_endpoint {
+        for key in SIGNAL_ENDPOINTS.into_iter().chain(SIGNAL_PROTOCOLS) {
+            if let Some(old) = env.shift_remove(key) {
+                changes.push(format!(
+                    "env.{key} removed (was {})",
+                    old.as_str().unwrap_or("")
+                ));
+            }
         }
-        if env.get(key).and_then(Value::as_str) != Some(value) {
-            env.insert(key.into(), value.into());
-            changes.push(match (key, &other_endpoint) {
-                ("OTEL_EXPORTER_OTLP_ENDPOINT", Some(old)) => {
-                    format!("env.{key}={value} (was {old})")
-                }
-                _ => format!("env.{key}={value}"),
-            });
+        let is_set = env
+            .get(ENDPOINT)
+            .and_then(Value::as_str)
+            .is_some_and(|e| is_relay_base(e, relay));
+        let endpoint = (!is_set).then_some((ENDPOINT, relay));
+        for (key, value) in OTEL_ENV.into_iter().chain(endpoint) {
+            let old = env.insert(key.into(), value.into());
+            let old = old.as_ref().and_then(Value::as_str);
+            if old != Some(value) {
+                changes.push(match old {
+                    Some(old) if key == ENDPOINT => format!("env.{key}={value} (was {old})"),
+                    _ => format!("env.{key}={value}"),
+                });
+            }
         }
+        settings.insert("env".into(), Value::Object(env));
     }
-    settings.insert("env".into(), Value::Object(env));
 
     let days = settings
         .get("cleanupPeriodDays")
@@ -128,7 +161,8 @@ pub fn plan(current: Value, choices: Choices, path: PathBuf) -> Result<Plan> {
 
 pub fn plan_for_this_machine(choices: Choices) -> Result<Plan> {
     let path = settings_path()?;
-    plan(read(&path)?, choices, path)
+    let relay = crate::config::relay_listen(&crate::config::husk_home()?)?;
+    plan(read(&path)?, choices, path, &format!("http://{relay}"))
 }
 
 /// Write the plan's settings, keeping the previous file as a timestamped
@@ -152,9 +186,7 @@ pub fn apply(plan: &Plan) -> Result<Option<PathBuf>> {
     };
     let mut text = serde_json::to_string_pretty(&plan.settings)?;
     text.push('\n');
-    let tmp = plan.path.with_extension("json.husk-tmp");
-    fs::write(&tmp, text)?;
-    fs::rename(&tmp, &plan.path)?;
+    crate::files::replace(&plan.path, text.as_bytes())?;
     Ok(backup)
 }
 
@@ -163,8 +195,16 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    const RELAY_ENDPOINT: &str = "http://127.0.0.1:4318";
+
     fn plan_of(current: Value, choices: Choices) -> Plan {
-        plan(current, choices, PathBuf::from("/x/settings.json")).unwrap()
+        plan(
+            current,
+            choices,
+            PathBuf::from("/x/settings.json"),
+            RELAY_ENDPOINT,
+        )
+        .unwrap()
     }
 
     #[test]
@@ -224,6 +264,69 @@ mod tests {
     }
 
     #[test]
+    fn prompts_are_never_turned_on_for_an_endpoint_the_user_keeps() {
+        for key in [ENDPOINT, "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"] {
+            let current = json!({ "env": {
+                key: "https://otel.example.com",
+                "OTEL_LOG_USER_PROMPTS": "0",
+                "OTEL_EXPORTER_OTLP_PROTOCOL": "grpc",
+            } });
+            let p = plan_of(current.clone(), Choices::default());
+            assert_eq!(p.settings, current, "{key}");
+            assert!(p.changes.is_empty(), "{key}");
+            assert!(p.other_endpoint.is_some(), "{key}");
+            let replace = Choices {
+                replace_endpoint: true,
+                ..Choices::default()
+            };
+            let env = &plan_of(current, replace).settings["env"];
+            assert_eq!(env[ENDPOINT], RELAY_ENDPOINT);
+            assert!(!env.to_string().contains("otel.example.com"), "{key}");
+        }
+    }
+
+    #[test]
+    fn protocols_set_per_signal_do_not_outlive_the_endpoint_they_were_for() {
+        for signal in ["LOGS", "METRICS", "TRACES"] {
+            let key = format!("OTEL_EXPORTER_OTLP_{signal}_PROTOCOL");
+            let current = json!({ "env": { &key: "grpc" } });
+            let p = plan_of(current, Choices::default());
+            assert!(p.settings["env"].get(&key).is_none(), "{key}");
+            assert!(p.changes.iter().any(|c| c.contains(&key)), "{key}");
+        }
+    }
+
+    #[test]
+    fn localhost_on_the_relay_port_is_the_relay() {
+        let mut current = plan_of(json!({}), Choices::default()).settings;
+        for endpoint in ["http://localhost:4318", "http://LOCALHOST:4318/"] {
+            current["env"][ENDPOINT] = endpoint.into();
+            let p = plan_of(current.clone(), Choices::default());
+            assert_eq!(p.other_endpoint, None, "{endpoint}");
+            assert!(p.changes.is_empty(), "{endpoint}: {:?}", p.changes);
+        }
+        for endpoint in [
+            "http://localhost:43180",
+            "http://localhost:9999",
+            "https://localhost:4318",
+            "http://localhost.example.com:4318",
+        ] {
+            current["env"][ENDPOINT] = endpoint.into();
+            let p = plan_of(current.clone(), Choices::default());
+            assert_eq!(p.other_endpoint.as_deref(), Some(endpoint));
+        }
+    }
+
+    #[test]
+    fn a_relay_on_another_port_is_recognised() {
+        let relay = "http://127.0.0.1:4319";
+        let current = json!({ "env": { ENDPOINT: relay } });
+        let p = plan(current, Choices::default(), PathBuf::new(), relay).unwrap();
+        assert_eq!(p.other_endpoint, None);
+        assert_eq!(p.settings["env"][ENDPOINT], relay);
+    }
+
+    #[test]
     fn unrelated_settings_keep_their_order_and_retention_only_changes_by_choice() {
         let current =
             json!({ "model": "opus", "env": { "FOO": "bar" }, "cleanupPeriodDays": 30, "zeta": 1 });
@@ -252,7 +355,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("settings.json");
         fs::write(&path, r#"{"model":"opus"}"#).unwrap();
-        let p = plan(read(&path).unwrap(), Choices::default(), path.clone()).unwrap();
+        let p = plan(
+            read(&path).unwrap(),
+            Choices::default(),
+            path.clone(),
+            RELAY_ENDPOINT,
+        )
+        .unwrap();
         let backup = apply(&p).unwrap().unwrap();
         assert_eq!(fs::read_to_string(backup).unwrap(), r#"{"model":"opus"}"#);
         let written: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();

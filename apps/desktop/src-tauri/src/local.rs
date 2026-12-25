@@ -43,7 +43,25 @@ fn asset_url(tag: &str, name: &str) -> String {
     format!("{}/{tag}/{name}", base.trim_end_matches('/'))
 }
 
-/// HUSK_VERSION if set, else the latest GitHub release.
+#[derive(Deserialize)]
+struct Release {
+    tag_name: String,
+    draft: bool,
+    prerelease: bool,
+}
+
+fn newest_server_tag(releases: Vec<Release>) -> Option<String> {
+    releases
+        .into_iter()
+        .filter(|r| !r.draft && !r.prerelease)
+        .map(|r| r.tag_name)
+        .find(|tag| {
+            tag.strip_prefix('v')
+                .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+        })
+}
+
+/// HUSK_VERSION if set, else the newest server release.
 async fn release_tag(client: &reqwest::Client) -> Result<String> {
     if let Ok(v) = std::env::var("HUSK_VERSION") {
         return Ok(if v.starts_with('v') {
@@ -52,21 +70,20 @@ async fn release_tag(client: &reqwest::Client) -> Result<String> {
             format!("v{v}")
         });
     }
-    #[derive(Deserialize)]
-    struct Latest {
-        tag_name: String,
-    }
     let res = client
         .get(format!(
-            "https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
+            "https://api.github.com/repos/{GITHUB_REPO}/releases?per_page=100"
         ))
         .header("Accept", "application/vnd.github+json")
         .send()
         .await?;
     if !res.status().is_success() {
-        bail!("no HUSK release found (GitHub answered {})", res.status());
+        bail!(
+            "could not list HUSK releases (GitHub answered {})",
+            res.status()
+        );
     }
-    Ok(res.json::<Latest>().await?.tag_name)
+    newest_server_tag(res.json().await?).context("HUSK has no server release yet")
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -197,6 +214,8 @@ pub fn plist(home: &Path) -> String {
 	<string>{app}</string>
 	<key>EnvironmentVariables</key>
 	<dict>
+		<key>HUSK_HOST</key>
+		<string>127.0.0.1</string>
 		<key>HUSK_PORT</key>
 		<string>{port}</string>
 		<key>HUSK_DB_PATH</key>
@@ -286,27 +305,55 @@ fn random_secret() -> Result<String> {
     Ok(hex(&buf))
 }
 
+fn is_own_service(plist: &str, home: &Path) -> bool {
+    plist.contains(&format!(
+        "<string>{}</string>",
+        xml(&server_dir(home).join("apps").join("server"))
+    ))
+}
+
+fn saved_admin_password(home: &Path) -> Option<String> {
+    let text = fs::read_to_string(home.join("admin.txt")).ok()?;
+    let password = text.lines().find_map(|l| l.strip_prefix("password: "))?;
+    Some(password.to_string())
+}
+
+fn save_admin_password(home: &Path, password: &str) -> Result<()> {
+    let mut admin = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(home.join("admin.txt"))?;
+    writeln!(admin, "username: admin\npassword: {password}")?;
+    Ok(())
+}
+
 /// First admin account and a key for the app and collector. The password is
 /// kept owner-only in admin.txt for signing in from a browser.
-pub async fn create_admin_key(client: &reqwest::Client, home: &Path) -> Result<String> {
-    let password = random_secret()?;
-    let base = url();
+pub async fn create_admin_key(client: &reqwest::Client, base: &str, home: &Path) -> Result<String> {
+    let saved = saved_admin_password(home);
+    let password = match &saved {
+        Some(password) => password.clone(),
+        None => {
+            let password = random_secret()?;
+            save_admin_password(home, &password)?;
+            password
+        }
+    };
     let creds = serde_json::json!({ "username": "admin", "password": password });
     let setup = client
         .post(format!("{base}/setup"))
         .json(&creds)
         .send()
         .await?;
-    if !setup.status().is_success() {
+    let has_users = setup.status() == reqwest::StatusCode::FORBIDDEN;
+    if has_users && saved.is_none() {
+        fs::remove_file(home.join("admin.txt"))?;
         bail!("this server already has users; connect to {base} with an API key instead");
     }
-    let mut admin = fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(home.join("admin.txt"))?;
-    writeln!(admin, "username: admin\npassword: {password}")?;
+    if !has_users {
+        setup.error_for_status()?;
+    }
 
     let login = client
         .post(format!("{base}/api/auth/login"))
@@ -324,7 +371,9 @@ pub async fn create_admin_key(client: &reqwest::Client, home: &Path) -> Result<S
                 .filter(|c| c.starts_with("husk_session="))
         })
         .map(str::to_string)
-        .context("signing in after setup failed")?;
+        .with_context(|| {
+            format!("signing in with admin.txt failed; connect to {base} with an API key instead")
+        })?;
     #[derive(Deserialize)]
     struct Created {
         key: String,
@@ -348,6 +397,11 @@ pub async fn setup(
     progress: impl Fn(&str),
 ) -> Result<String> {
     if healthy(client).await {
+        let is_own = fs::read_to_string(plist_path()?).is_ok_and(|p| is_own_service(&p, home));
+        if is_own {
+            progress("Creating your account");
+            return create_admin_key(client, &url(), home).await;
+        }
         bail!(
             "a HUSK server already answers on {}; connect to it with an API key instead",
             url()
@@ -376,7 +430,7 @@ pub async fn setup(
     start_service(home)?;
     wait_healthy(client).await?;
     progress("Creating your account");
-    create_admin_key(client, home).await
+    create_admin_key(client, &url(), home).await
 }
 
 #[cfg(test)]
@@ -390,6 +444,62 @@ mod tests {
         assert!(p.contains("<string>/Users/me/.husk/server/apps/server</string>"));
         assert!(p.contains("<string>/Users/me/.husk/data/husk.db</string>"));
         assert!(p.contains(&format!("<string>{}</string>", port())));
+        assert!(p.contains("<key>HUSK_HOST</key>\n\t\t<string>127.0.0.1</string>"));
+        assert!(is_own_service(&p, Path::new("/Users/me/.husk")));
+        assert!(!is_own_service(&p, Path::new("/Users/me/.husk/other")));
+    }
+
+    #[test]
+    fn cli_releases_drafts_and_prereleases_are_not_the_server() {
+        let releases: Vec<Release> = serde_json::from_str(
+            r#"[{"tag_name":"cli/v0.3.0","draft":false,"prerelease":false},
+                {"tag_name":"v2.0.0","draft":true,"prerelease":false},
+                {"tag_name":"v2.0.0-rc.1","draft":false,"prerelease":true},
+                {"tag_name":"v1.2.0","draft":false,"prerelease":false},
+                {"tag_name":"v1.1.0","draft":false,"prerelease":false}]"#,
+        )
+        .unwrap();
+        assert_eq!(newest_server_tag(releases).as_deref(), Some("v1.2.0"));
+    }
+
+    fn answer(responses: Vec<&'static str>) -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for response in responses {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut request = [0u8; 4096];
+                let _ = stream.read(&mut request).unwrap();
+                stream.write_all(response.as_bytes()).unwrap();
+            }
+        });
+        base
+    }
+
+    const FORBIDDEN: &str =
+        "HTTP/1.1 403 Forbidden\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
+    const LOGGED_IN: &str = "HTTP/1.1 200 OK\r\nset-cookie: husk_session=s; Path=/\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
+    const KEY: &str = "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 16\r\nconnection: close\r\n\r\n{\"key\":\"husk_k\"}";
+
+    #[test]
+    fn an_interrupted_setup_continues_with_the_saved_password() {
+        let dir = tempfile::tempdir().unwrap();
+        save_admin_password(dir.path(), "pw").unwrap();
+        let base = answer(vec![FORBIDDEN, LOGGED_IN, KEY]);
+        let client = reqwest::Client::new();
+        let key = tauri::async_runtime::block_on(create_admin_key(&client, &base, dir.path()));
+        assert_eq!(key.unwrap(), "husk_k");
+        assert_eq!(saved_admin_password(dir.path()).as_deref(), Some("pw"));
+    }
+
+    #[test]
+    fn a_server_with_other_users_leaves_no_password_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = answer(vec![FORBIDDEN]);
+        let client = reqwest::Client::new();
+        let key = tauri::async_runtime::block_on(create_admin_key(&client, &base, dir.path()));
+        assert!(key.unwrap_err().to_string().contains("already has users"));
+        assert!(!dir.path().join("admin.txt").exists());
     }
 
     /// Installs a real server LaunchAgent: run by hand with HUSK_HOME,

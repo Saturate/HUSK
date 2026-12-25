@@ -19,14 +19,41 @@ pub struct LineHint {
     pub git_remote: Option<String>,
 }
 
+/// What a scan found. A folder that can't be read is left out and listed.
+#[derive(Debug, Default)]
+pub struct Discovered {
+    pub files: Vec<PathBuf>,
+    pub unreadable: Vec<(PathBuf, anyhow::Error)>,
+}
+
+impl Discovered {
+    pub(crate) fn add_files(&mut self, dir: &Path, ext: &str) {
+        match files_with_ext(dir, ext) {
+            Ok(files) => self.files.extend(files),
+            Err(e) => self.unreadable.push((dir.to_path_buf(), e)),
+        }
+    }
+
+    pub(crate) fn subdirs(&mut self, dir: &Path) -> Vec<PathBuf> {
+        subdirs(dir).unwrap_or_else(|e| {
+            self.unreadable.push((dir.to_path_buf(), e));
+            vec![]
+        })
+    }
+}
+
 /// A tool whose session logs are append-only files under one root.
 pub trait FileSource: Send + Sync {
     /// Must match the server's parser registry key.
     fn name(&self) -> &'static str;
     fn root(&self) -> &Path;
     /// Every log file currently on disk, in a stable order.
-    fn discover(&self) -> Result<Vec<PathBuf>>;
+    fn discover(&self) -> Discovered;
     fn hint(&self, line: &str) -> LineHint;
+    /// Whether lines without a working directory belong to the last one named.
+    fn carries_cwd(&self) -> bool {
+        true
+    }
 }
 
 /// Credentials and lock files are never shipped, whatever the source or

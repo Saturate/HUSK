@@ -1,5 +1,7 @@
 use std::collections::HashMap;
+use std::path::Path;
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
@@ -8,14 +10,53 @@ pub struct Project {
     pub cwd: Option<String>,
     pub git_remote: Option<String>,
     pub git_branch: Option<String>,
+    #[serde(skip)]
+    pub remotes: Remotes,
 }
 
-/// Resolves a working directory to its git remote. Runs `git` once per
-/// directory; the server can't do this in remote mode because it can't see
-/// the developer's disk.
-#[derive(Default)]
+/// The remotes of a repository.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Remotes {
+    /// Listed by git; empty when it confirmed there are none.
+    All(Vec<String>),
+    /// Git couldn't list them, so there may be more than these.
+    Some(Vec<String>),
+}
+
+impl Remotes {
+    pub fn known(&self) -> &[String] {
+        let (Self::All(remotes) | Self::Some(remotes)) = self;
+        remotes
+    }
+
+    pub fn is_complete(&self) -> bool {
+        matches!(self, Self::All(_))
+    }
+}
+
+#[derive(Clone)]
+struct GitRemotes {
+    origin: Option<String>,
+    all: Vec<String>,
+}
+
+const REMOTES_MAX_AGE: Duration = Duration::from_secs(60);
+
+/// Resolves a working directory to its git remotes. Asks `git` at most once a
+/// minute per directory; the server can't do this in remote mode because it
+/// can't see the developer's disk.
 pub struct ProjectResolver {
-    remotes: HashMap<String, Option<String>>,
+    asked: HashMap<String, (Instant, Option<GitRemotes>)>,
+    max_age: Duration,
+}
+
+impl Default for ProjectResolver {
+    fn default() -> Self {
+        Self {
+            asked: HashMap::new(),
+            max_age: REMOTES_MAX_AGE,
+        }
+    }
 }
 
 impl ProjectResolver {
@@ -26,31 +67,80 @@ impl ProjectResolver {
         remote_url: Option<&str>,
     ) -> Option<Project> {
         let cwd = cwd?;
-        let remote = match remote_url.and_then(normalize_remote) {
-            Some(r) => Some(r),
-            None => self
-                .remotes
-                .entry(cwd.to_string())
-                .or_insert_with(|| git_remote(cwd))
-                .clone(),
+        let recorded = remote_url.and_then(normalize_remote);
+        let from_git = self.ask_git(cwd);
+        let remotes = match &from_git {
+            Some(git) => Remotes::All(git.all.iter().chain(&recorded).cloned().collect()),
+            None => Remotes::Some(recorded.iter().cloned().collect()),
         };
         Some(Project {
             cwd: Some(cwd.to_string()),
-            git_remote: remote,
+            git_remote: recorded.or_else(|| from_git.and_then(|g| g.origin)),
             git_branch: branch,
+            remotes,
         })
+    }
+
+    fn ask_git(&mut self, cwd: &str) -> Option<GitRemotes> {
+        if let Some((at, answer)) = self.asked.get(cwd)
+            && at.elapsed() < self.max_age
+        {
+            return answer.clone();
+        }
+        let answer = git_remotes(Path::new(cwd));
+        self.asked
+            .insert(cwd.to_string(), (Instant::now(), answer.clone()));
+        answer
     }
 }
 
-fn git_remote(cwd: &str) -> Option<String> {
+fn git_remotes(cwd: &Path) -> Option<GitRemotes> {
+    let real = cwd.canonicalize().ok()?;
     let out = Command::new("git")
-        .args(["-C", cwd, "remote", "get-url", "origin"])
+        .arg("-C")
+        .arg(&real)
+        .args(["remote", "-v"])
+        .env("LC_ALL", "C")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
         .output()
         .ok()?;
     if !out.status.success() {
-        return None;
+        let says_no_repository =
+            String::from_utf8_lossy(&out.stderr).contains("not a git repository (or any");
+        return (says_no_repository && !has_git_entry(&real)).then_some(GitRemotes {
+            origin: None,
+            all: vec![],
+        });
     }
-    normalize_remote(String::from_utf8_lossy(&out.stdout).trim())
+    parse_remotes(&String::from_utf8_lossy(&out.stdout))
+}
+
+fn has_git_entry(dir: &Path) -> bool {
+    dir.ancestors().any(|d| {
+        !matches!(d.join(".git").symlink_metadata(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+    })
+}
+
+fn parse_remotes(listing: &str) -> Option<GitRemotes> {
+    let mut remotes = GitRemotes {
+        origin: None,
+        all: vec![],
+    };
+    for line in listing.lines() {
+        let (name, rest) = line.split_once('\t')?;
+        let is_fetch = rest.contains(" (fetch)");
+        let end = rest.rfind(" (fetch)").or_else(|| rest.rfind(" (push)"))?;
+        let remote = normalize_remote(&rest[..end])?;
+        if name == "origin" && is_fetch && remotes.origin.is_none() {
+            remotes.origin = Some(remote.clone());
+        }
+        if !remotes.all.contains(&remote) {
+            remotes.all.push(remote);
+        }
+    }
+    Some(remotes)
 }
 
 /// `git@github.com:Saturate/HUSK.git`, `https://github.com/Saturate/HUSK`
@@ -106,13 +196,10 @@ mod tests {
             ("https://github.com/Saturate/HUSK.git/", "Saturate/HUSK"),
             ("ssh://git@github.com:22/Saturate/HUSK.git", "Saturate/HUSK"),
             (
-                "https://norriq@dev.azure.com/norriq/Proj/_git/repo",
-                "norriq/Proj/_git/repo",
+                "https://acme@dev.azure.com/acme/Proj/_git/repo",
+                "acme/Proj/_git/repo",
             ),
-            (
-                "git@ssh.dev.azure.com:v3/norriq/Proj/repo",
-                "norriq/Proj/repo",
-            ),
+            ("git@ssh.dev.azure.com:v3/acme/Proj/repo", "acme/Proj/repo"),
             (
                 "https://dev.azure.com/org/Integration%20Platform/_git/App",
                 "org/Integration Platform/_git/App",
@@ -133,5 +220,41 @@ mod tests {
     #[test]
     fn missing_cwd_yields_no_project() {
         assert_eq!(ProjectResolver::default().resolve(None, None, None), None);
+    }
+
+    #[test]
+    fn every_remote_is_listed_and_origin_named() {
+        let listing = "fork\tgit@github.com:me/x.git (fetch)\nfork\tgit@github.com:me/x.git (push)\norigin\thttps://github.com/acme/x (fetch) [blob:none]\norigin\tgit@github.com:acme/pushed.git (push)\n";
+        let remotes = parse_remotes(listing).unwrap();
+        assert_eq!(remotes.origin.as_deref(), Some("acme/x"));
+        assert_eq!(remotes.all, ["me/x", "acme/x", "acme/pushed"]);
+        assert!(parse_remotes("").unwrap().all.is_empty());
+        assert!(parse_remotes("origin\thttps://example.com (fetch)\n").is_none());
+    }
+
+    #[test]
+    fn a_remote_added_later_is_noticed() {
+        let dir = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| {
+            let status = Command::new("git")
+                .arg("-C")
+                .arg(dir.path())
+                .args(args)
+                .status()
+                .unwrap();
+            assert!(status.success());
+        };
+        let mut resolver = ProjectResolver {
+            max_age: Duration::ZERO,
+            ..ProjectResolver::default()
+        };
+        let mut remotes = || {
+            let project = resolver.resolve(dir.path().to_str(), None, None);
+            project.unwrap().remotes
+        };
+        git(&["init", "-q"]);
+        assert_eq!(remotes(), Remotes::All(vec![]));
+        git(&["remote", "add", "origin", "git@github.com:acme/x.git"]);
+        assert_eq!(remotes(), Remotes::All(vec!["acme/x".into()]));
     }
 }

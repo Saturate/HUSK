@@ -5,7 +5,8 @@
 #
 # The app is ad-hoc signed, not notarized. A browser download would be
 # quarantined and blocked by Gatekeeper; curl doesn't quarantine, so this
-# path opens without a prompt. HUSK_VERSION picks a release (default latest).
+# path opens without a prompt. HUSK_VERSION picks a release (default: the
+# newest v* release; cli/v* ones hold only the CLI).
 set -eu
 
 repo="Saturate/HUSK"
@@ -19,9 +20,13 @@ esac
 if [ -n "${HUSK_VERSION:-}" ]; then
 	tag="v${HUSK_VERSION#v}"
 else
-	tag="$(curl -fsSL "https://api.github.com/repos/$repo/releases/latest" |
-		sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1)"
-	[ -n "$tag" ] || { echo "Could not find the latest HUSK release" >&2; exit 1; }
+	releases="$(curl -fsSL "https://api.github.com/repos/$repo/releases?per_page=100")"
+	tag="$(printf '%s\n' "$releases" | tr ',{}' '\n\n\n' | awk '
+		/^[ \t]*"tag_name":/ { split($0, part, "\""); tag = part[4]; draft = "" }
+		/^[ \t]*"draft": *false/ { draft = "no" }
+		/^[ \t]*"prerelease": *false/ && draft == "no" && tag ~ /^v[0-9]/ && !found { print tag; found = 1 }
+	')"
+	[ -n "$tag" ] || { echo "HUSK has no app release yet" >&2; exit 1; }
 fi
 base="${HUSK_RELEASE_URL:-https://github.com/$repo/releases/download}/$tag"
 asset="HUSK-${tag#v}-$arch.app.tar.gz"

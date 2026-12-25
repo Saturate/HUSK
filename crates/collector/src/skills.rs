@@ -6,6 +6,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::config::{Config, Target};
+use crate::paths::PathFilter;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Skill {
@@ -22,7 +23,7 @@ pub fn installed(cfg: &Config, target: &Target) -> Result<Vec<Skill>> {
     if !cfg.source_enabled("claude-code") || !target.accepts_project(None) {
         return Ok(vec![]);
     }
-    let allowed = |path: &Path| !cfg.is_excluded(path) && target.accepts_path(path);
+    let filter = PathFilter::new(cfg.exclude_paths.iter().chain(&target.exclude_paths));
     let mut roots = vec![(None, cfg.claude_dir.clone())];
     roots.extend(
         enabled_plugins(&cfg.claude_dir)
@@ -32,11 +33,16 @@ pub fn installed(cfg: &Config, target: &Target) -> Result<Vec<Skill>> {
 
     let mut out = Vec::new();
     for (plugin, root) in roots {
-        for dir in skill_dirs(&root.join("skills"))? {
-            let real = dir.canonicalize().unwrap_or_else(|_| dir.clone());
-            if !allowed(&dir) || !allowed(&real) {
+        let skills = root.join("skills");
+        let dirs = skill_dirs(&skills).unwrap_or_else(|e| {
+            tracing::warn!("skipping {}: {e:#}", skills.display());
+            vec![]
+        });
+        for dir in dirs {
+            if !filter.allows(&dir) || !filter.allows(&dir.join("SKILL.md")) {
                 continue;
             }
+            let real = dir.canonicalize().unwrap_or_else(|_| dir.clone());
             let Some(folder) = dir.file_name().and_then(|n| n.to_str()) else {
                 continue;
             };

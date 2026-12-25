@@ -41,6 +41,48 @@ test("a moved limit is recorded by the collector", { options: OPTIONS }, async (
 	});
 });
 
+test(
+	"a tilde in the paths means the home folder",
+	{ options: { collector_path: "~/bin/husk-collector", husk_home: "~/.husk/local" } },
+	async ($, on) => {
+		let run: { argv: readonly string[]; env?: Record<string, string> } | undefined;
+		on("env.get", () => ({ value: "/Users/me" }));
+		on("session.id", () => ({ value: "s1" }));
+		on("session.cwd", () => ({ value: "/repo" }));
+		on("session.measure", (_, e) => ({ changed: e.changed }));
+		on("process.run", (_, e) => {
+			run = { argv: e.argv, env: e.init?.env };
+			return ran(0, "");
+		});
+		await $.session.measure({ ...MEASURE, changed: ["cost"] });
+		expect(run?.argv[0]).toBe("/Users/me/bin/husk-collector");
+		expect(run?.env).toEqual({ HUSK_HOME: "/Users/me/.husk/local" });
+	},
+);
+
+test(
+	"a relative path is refused instead of writing into the project",
+	{ options: { ...OPTIONS, husk_home: "husk" } },
+	async ($, on) => {
+		const toasts: string[] = [];
+		let runs = 0;
+		on("session.id", () => ({ value: "s1" }));
+		on("session.cwd", () => ({ value: "/repo" }));
+		on("session.measure", (_, e) => ({ changed: e.changed }));
+		on("process.run", () => {
+			runs++;
+			return ran(0, "");
+		});
+		on("ui.toast", (_, e) => {
+			toasts.push(e.text);
+			return { value: undefined };
+		});
+		await $.session.measure({ ...MEASURE, changed: ["cost"] });
+		expect(runs).toBe(0);
+		expect(toasts).toEqual(["HUSK: usage not recorded: husk is not an absolute path"]);
+	},
+);
+
 test("nothing is recorded without limits or when only the context moved", async ($, on) => {
 	let runs = 0;
 	on("session.measure", (_, e) => ({ changed: e.changed }));

@@ -3,7 +3,7 @@ use clap::{Parser, Subcommand};
 
 use husk_collector::collect::{Collector, PassOptions, load_target_state};
 use husk_collector::ship::Shipper;
-use husk_collector::{config, daemon, parse_date, sources, status};
+use husk_collector::{config, config_file, daemon, parse_date, sources, status};
 
 #[derive(Parser)]
 #[command(
@@ -53,6 +53,10 @@ enum Command {
         #[arg(long)]
         session_id: Option<String>,
     },
+    /// Make husk.toml agree with a new server URL. Run before saving the URL
+    /// and key to credentials.json
+    #[command(hide = true)]
+    PointServer { url: String },
     /// Show (as JSON) or apply the changes that point Claude Code's OTel
     /// export at this collector
     ClaudeSettings {
@@ -72,6 +76,10 @@ fn main() -> Result<std::process::ExitCode> {
     let cli = Cli::parse();
     if matches!(cli.command, Command::RecordUsage) {
         record_usage()?;
+        return Ok(std::process::ExitCode::SUCCESS);
+    }
+    if let Command::PointServer { url } = &cli.command {
+        config_file::point_server(&config::husk_home()?, url)?;
         return Ok(std::process::ExitCode::SUCCESS);
     }
     if let Command::ClaudeSettings {
@@ -135,6 +143,9 @@ async fn run(cli: Cli) -> Result<()> {
                 .transpose()?;
             for target in &cfg.targets {
                 let shipper = Shipper::new(&target.url, &target.api_key, &cfg.host)?;
+                if !dry_run {
+                    target.claim_dir(&cfg.husk_home)?;
+                }
                 let mut state = load_target_state(&cfg, target)?;
                 let mut collector = Collector::new(&cfg, target, &shipper);
                 let summary = collector
@@ -142,7 +153,7 @@ async fn run(cli: Cli) -> Result<()> {
                     .await
                     .with_context(|| format!("target {}", target.name))?;
                 println!(
-                    "{}: {} files ({} with new data), {} lines {}, {} accepted, {} filtered, {} kept as blobs (too large to batch), {} skipped (over 32 MB), {} batches; {} side files, {} uploaded, {} too large",
+                    "{}: {} files ({} with new data), {} lines {}, {} accepted, {} filtered, {} kept as blobs (too large to batch), {} skipped (over 32 MB), {} batches; {} side files, {} uploaded, {} too large; {} unreadable",
                     target.name,
                     summary.files_seen,
                     summary.files_with_new_data,
@@ -155,7 +166,8 @@ async fn run(cli: Cli) -> Result<()> {
                     summary.batches,
                     summary.blobs_seen,
                     summary.blobs_uploaded,
-                    summary.blobs_skipped
+                    summary.blobs_skipped,
+                    summary.unreadable
                 );
             }
         }
@@ -181,7 +193,7 @@ async fn run(cli: Cli) -> Result<()> {
                 husk_collector::session_context::fetch(&cfg, &cwd, session_id.as_deref()).await?;
             print!("{text}");
         }
-        Command::RecordUsage | Command::ClaudeSettings { .. } => {
+        Command::RecordUsage | Command::PointServer { .. } | Command::ClaudeSettings { .. } => {
             unreachable!("handled before the runtime starts")
         }
     }

@@ -1,9 +1,8 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use anyhow::Result;
 use serde::Deserialize;
 
-use super::{FileSource, LineHint, files_with_ext, subdirs};
+use super::{Discovered, FileSource, LineHint};
 use crate::locations::PiStore;
 
 /// pi coding agent sessions: `~/.pi/agent/sessions/--<cwd>--/<ts>_<uuid>.jsonl`
@@ -34,17 +33,17 @@ impl FileSource for Pi {
         self.store.root()
     }
 
-    fn discover(&self) -> Result<Vec<PathBuf>> {
+    fn discover(&self) -> Discovered {
+        let mut found = Discovered::default();
         match &self.store {
-            PiStore::Flat(dir) => files_with_ext(dir, "jsonl"),
+            PiStore::Flat(dir) => found.add_files(dir, "jsonl"),
             PiStore::PerProject(root) => {
-                let mut files = Vec::new();
-                for dir in subdirs(root)? {
-                    files.extend(files_with_ext(&dir, "jsonl")?);
+                for dir in found.subdirs(root) {
+                    found.add_files(&dir, "jsonl");
                 }
-                Ok(files)
             }
         }
+        found
     }
 
     /// Only the opening `session` line names the working directory; the
@@ -64,6 +63,7 @@ impl FileSource for Pi {
 mod tests {
     use super::*;
     use std::fs;
+    use std::path::PathBuf;
 
     #[test]
     fn discovers_session_files_per_project_dir() {
@@ -76,7 +76,7 @@ mod tests {
         let src = Pi::new(PiStore::PerProject(root.clone()));
         let rel: Vec<_> = src
             .discover()
-            .unwrap()
+            .files
             .iter()
             .map(|f| {
                 f.strip_prefix(&root)
@@ -98,7 +98,7 @@ mod tests {
         fs::create_dir_all(dir.path().join("sub")).unwrap();
         fs::write(dir.path().join("sub/nested.jsonl"), "").unwrap();
         let src = Pi::new(PiStore::Flat(dir.path().to_path_buf()));
-        let found = src.discover().unwrap();
+        let found = src.discover().files;
         assert_eq!(
             found,
             [dir.path().join("2026-07-06T09-23-55-929Z_abc.jsonl")]

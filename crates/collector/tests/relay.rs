@@ -14,6 +14,7 @@ enum Mode {
     Up,
     Down,
     Reject,
+    KeyRefused,
     /// A permanent server error, not one the OTLP spec says to retry.
     Broken,
     /// Accepts the connection and never answers.
@@ -46,6 +47,7 @@ async fn upstream_handler(
     match mode {
         Mode::Down => StatusCode::SERVICE_UNAVAILABLE,
         Mode::Reject => StatusCode::BAD_REQUEST,
+        Mode::KeyRefused => StatusCode::UNAUTHORIZED,
         Mode::Broken => StatusCode::INTERNAL_SERVER_ERROR,
         Mode::Hang => {
             tokio::time::sleep(Duration::from_secs(3600)).await;
@@ -220,6 +222,18 @@ async fn refused_payloads_are_set_aside_not_retried() {
         assert_eq!(s.relay.spooled(), 0);
         assert_eq!(s.relay.rejected(), 1);
     }
+}
+
+#[tokio::test]
+async fn requests_wait_while_the_api_key_is_refused() {
+    let s = setup(1 << 20).await;
+    set_mode(&s, Mode::KeyRefused);
+    export(&s.relay_url, "logs", b"kept").await;
+    s.relay.drain().await.unwrap();
+    assert_eq!((s.relay.spooled(), s.relay.rejected()), (1, 0));
+    set_mode(&s, Mode::Up);
+    s.relay.drain().await.unwrap();
+    assert_eq!(received(&s)[0].4, b"kept");
 }
 
 #[tokio::test]

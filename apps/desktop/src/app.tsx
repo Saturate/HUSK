@@ -1,4 +1,5 @@
 import { configureApi } from "@husk/ui/api";
+import { RouteErrorBoundary } from "@husk/ui/components/error-boundary";
 import { DesignProvider } from "@husk/ui/lib/design";
 import { pageWidth } from "@husk/ui/lib/layout";
 import { cn } from "@husk/ui/lib/utils";
@@ -116,17 +117,19 @@ function Connected({
 	return (
 		<HashRouter>
 			<Layout settings={settings} onDisconnect={disconnect}>
-				<Routes>
-					<Route path="/collector" element={<CollectorPage />} />
-					<Route path="/dashboard" element={<DashboardPage />} />
-					<Route path="/now" element={<NowPage />} />
-					<Route path="/usage" element={<UsagePage />} />
-					<Route path="/skills" element={<SkillsPage />} />
-					<Route path="/tracing" element={<TracingPage />} />
-					<Route path="/tracing/:traceId" element={<TraceDetailPage />} />
-					<Route path="/sources" element={<SourcesPage />} />
-					<Route path="*" element={<Navigate to="/collector" replace />} />
-				</Routes>
+				<RouteErrorBoundary>
+					<Routes>
+						<Route path="/collector" element={<CollectorPage />} />
+						<Route path="/dashboard" element={<DashboardPage />} />
+						<Route path="/now" element={<NowPage />} />
+						<Route path="/usage" element={<UsagePage />} />
+						<Route path="/skills" element={<SkillsPage />} />
+						<Route path="/tracing" element={<TracingPage />} />
+						<Route path="/tracing/:traceId" element={<TraceDetailPage />} />
+						<Route path="/sources" element={<SourcesPage />} />
+						<Route path="*" element={<Navigate to="/collector" replace />} />
+					</Routes>
+				</RouteErrorBoundary>
 			</Layout>
 		</HashRouter>
 	);

@@ -704,6 +704,8 @@ async fn codex_lines_inherit_the_project_named_once_per_file() {
         concat!(
             r#"{"timestamp":"2026-12-01T19:33:12Z","type":"session_meta","payload":{"cwd":"/nonexistent/app","git":{"branch":"main","repository_url":"https://github.com/acme/app.git"}}}"#,
             "\n",
+            r#"{"timestamp":"2026-12-01T19:33:12Z","type":"turn_context","payload":{"cwd":"/nonexistent/app"}}"#,
+            "\n",
             r#"{"timestamp":"2026-12-01T19:33:13Z","type":"response_item","payload":{"type":"message","role":"user"}}"#,
             "\n"
         ),
@@ -721,7 +723,7 @@ async fn codex_lines_inherit_the_project_named_once_per_file() {
     run_pass(&e.cfg).await.unwrap();
 
     let events = sent_events(&stub);
-    assert_eq!(events.len(), 3);
+    assert_eq!(events.len(), 4);
     for ev in &events {
         assert_eq!(ev["source"], "codex");
         assert_eq!(ev["project"]["git_remote"], "acme/app", "{ev}");
@@ -781,4 +783,497 @@ async fn opencode_sessions_ship_once_and_wait_for_unfinished_replies() {
     assert_eq!(events[1]["offset"], 1);
     let line: Value = serde_json::from_str(events[1]["line"].as_str().unwrap()).unwrap();
     assert_eq!(line["data"]["time"]["completed"], 9);
+}
+
+const OVERSIZED: usize = husk_collector::collect::MAX_LINE_BYTES + 1;
+
+fn session(claude: &Path, id: &str, cwd: &Path) {
+    let big = format!(
+        r#"{{"cwd":"{}","big":"{}"}}"#,
+        cwd.display(),
+        "x".repeat(OVERSIZED)
+    );
+    let dir = claude.join("projects/-p");
+    fs::create_dir_all(dir.join(id).join("tool-results")).unwrap();
+    append(
+        &dir.join(format!("{id}.jsonl")),
+        &format!(
+            "{{\"type\":\"title\",\"id\":\"{id}\"}}\n{{\"cwd\":\"{}\",\"id\":\"{id}\"}}\n{big}\n",
+            cwd.display()
+        ),
+    );
+    fs::write(dir.join(id).join("tool-results/out.txt"), id).unwrap();
+}
+
+fn sent_from(stub: &Shared, id: &str) -> (usize, usize, usize) {
+    let lines = sent_events(stub)
+        .iter()
+        .filter(|e| e["file"].as_str().unwrap().contains(id))
+        .count();
+    let uploads = stub.lock().unwrap().blob_uploads.clone();
+    let of = |kind: &str| {
+        uploads
+            .iter()
+            .filter(|(q, _)| q.contains(&format!("source={kind}")) && q.contains(id))
+            .count()
+    };
+    (
+        lines,
+        of("claude-code-line"),
+        of("claude-code-tool-results"),
+    )
+}
+
+#[tokio::test]
+async fn every_filter_covers_lines_oversized_lines_and_side_files() {
+    type Filter = fn(&mut Config, &Path);
+    let filters: [(&str, Filter, usize); 4] = [
+        (
+            "global path",
+            |c, secret| c.exclude_paths = vec![secret.into()],
+            1,
+        ),
+        (
+            "target path",
+            |c, secret| c.targets[0].exclude_paths = vec![secret.into()],
+            1,
+        ),
+        (
+            "excluded remote",
+            |c, _| c.targets[0].exclude_remotes = vec!["acme/*".into()],
+            0,
+        ),
+        (
+            "included remote",
+            |c, _| c.targets[0].include_remotes = vec!["me/*".into()],
+            0,
+        ),
+    ];
+    for (name, apply, side_files_of_open) in filters {
+        let (url, stub) = start_stub().await;
+        let mut e = env(&url);
+        let repos = e.cfg.husk_home.parent().unwrap().join("repos");
+        let (secret, open) = (repos.join("secret"), repos.join("open"));
+        git_repo(&secret, "git@github.com:acme/secret.git");
+        git_repo(&open, "git@github.com:me/open.git");
+        session(&e.claude, "sess-secret", &secret);
+        session(&e.claude, "sess-open", &open);
+        fs::create_dir_all(e.claude.join("plans")).unwrap();
+        fs::write(e.claude.join("plans/sess-unknown.md"), "plan").unwrap();
+        apply(&mut e.cfg, &secret);
+
+        run_pass(&e.cfg).await.unwrap();
+        assert_eq!(sent_from(&stub, "sess-secret"), (0, 0, 0), "{name}");
+        assert_eq!(
+            sent_from(&stub, "sess-open"),
+            (2, 1, side_files_of_open),
+            "{name}"
+        );
+        let uploads = stub.lock().unwrap().blob_uploads.clone();
+        assert!(!uploads.iter().any(|(q, _)| q.contains("plans")), "{name}");
+    }
+}
+
+#[tokio::test]
+async fn a_log_that_names_no_folder_yet_waits_for_one_when_paths_are_excluded() {
+    let (url, stub) = start_stub().await;
+    let mut e = env(&url);
+    e.cfg.exclude_paths = vec!["/secret".into()];
+    let main = e.claude.join("projects/-Users-me-app/s1.jsonl");
+    append(&main, "{\"type\":\"title\"}\n");
+    run_pass(&e.cfg).await.unwrap();
+    assert!(sent_events(&stub).is_empty());
+    append(&main, &format!("{}\n", line(1)));
+    run_pass(&e.cfg).await.unwrap();
+    assert_eq!(sent_events(&stub).len(), 2);
+}
+
+#[tokio::test]
+async fn a_folder_that_is_gone_could_be_an_excluded_repository() {
+    let (url, stub) = start_stub().await;
+    let mut e = env(&url);
+    e.cfg.targets[0].exclude_remotes = vec!["acme/*".into()];
+    append(
+        &e.claude.join("projects/-Users-me-app/s1.jsonl"),
+        &format!("{}\n", line(1)),
+    );
+    let summary = run_pass(&e.cfg).await.unwrap();
+    assert_eq!(summary.lines_filtered, 1);
+    assert!(sent_events(&stub).is_empty());
+}
+
+#[tokio::test]
+async fn an_unreadable_file_does_not_hold_back_the_others() {
+    use std::os::unix::fs::PermissionsExt;
+    let (url, stub) = start_stub().await;
+    let mut e = env(&url);
+    e.cfg.sources.push("opencode".into());
+    fs::write(
+        &e.cfg.opencode_db,
+        "not a database, but long enough to look at",
+    )
+    .unwrap();
+    let dir = e.claude.join("projects/-Users-me-app");
+    append(&dir.join("a.jsonl"), &format!("{}\n", line(1)));
+    fs::set_permissions(dir.join("a.jsonl"), fs::Permissions::from_mode(0o000)).unwrap();
+    append(&dir.join("b.jsonl"), &format!("{}\n", line(2)));
+    fs::create_dir_all(dir.join("b/tool-results")).unwrap();
+    fs::write(dir.join("b/tool-results/out.txt"), "x").unwrap();
+
+    let summary = run_pass(&e.cfg).await.unwrap();
+    assert_eq!(summary.unreadable, 2);
+    assert_eq!(sent_events(&stub).len(), 1);
+    assert_eq!(summary.blobs_uploaded, 1);
+}
+
+#[tokio::test]
+async fn a_file_rewritten_to_the_same_or_a_larger_size_is_read_from_the_start() {
+    for lines_after in [1, 3] {
+        let (url, stub) = start_stub().await;
+        let e = env(&url);
+        let main = e.claude.join("projects/-Users-me-app/s1.jsonl");
+        append(&main, &format!("{}\n", line(1)));
+        run_pass(&e.cfg).await.unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        let text: String = (5..5 + lines_after).map(|n| line(n) + "\n").collect();
+        fs::write(&main, text).unwrap();
+        run_pass(&e.cfg).await.unwrap();
+        run_pass(&e.cfg).await.unwrap();
+        let events = sent_events(&stub);
+        assert_eq!(events.len(), 1 + lines_after as usize);
+        assert_eq!(events[1]["line"], line(5));
+        assert_eq!(events[1]["file"], "projects/-Users-me-app/s1.jsonl#1");
+    }
+}
+
+#[tokio::test]
+async fn cursors_without_a_fingerprint_or_server_resume_where_they_were() {
+    let (url, stub) = start_stub().await;
+    let e = env(&url);
+    let main = e.claude.join("projects/-Users-me-app/s1.jsonl");
+    append(&main, &format!("{}\n", line(1)));
+    let state = e.cfg.husk_home.join("targets/default/state.json");
+    fs::create_dir_all(state.parent().unwrap()).unwrap();
+    fs::write(
+        &state,
+        format!(
+            r#"{{"streams":{{"claude-code:projects/-Users-me-app/s1.jsonl":{{"offset":{}}}}}}}"#,
+            line(1).len() + 1
+        ),
+    )
+    .unwrap();
+    e.cfg.targets[0].claim_dir(&e.cfg.husk_home).unwrap();
+    append(&main, &format!("{}\n", line(2)));
+    run_pass(&e.cfg).await.unwrap();
+    let events = sent_events(&stub);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["line"], line(2));
+    assert_eq!(events[0]["file"], "projects/-Users-me-app/s1.jsonl");
+}
+
+#[tokio::test]
+async fn another_server_under_the_same_name_gets_the_whole_history() {
+    let (old_url, _old) = start_stub().await;
+    let (new_url, new) = start_stub().await;
+    let mut e = env(&old_url);
+    append(
+        &e.claude.join("projects/-Users-me-app/s1.jsonl"),
+        &format!("{}\n", line(1)),
+    );
+    e.cfg.targets[0].claim_dir(&e.cfg.husk_home).unwrap();
+    run_pass(&e.cfg).await.unwrap();
+    e.cfg.targets = vec![target("default", &new_url)];
+    run_pass(&e.cfg).await.unwrap();
+    run_pass(&e.cfg).await.unwrap();
+    assert_eq!(sent_events(&new).len(), 1);
+}
+
+#[tokio::test]
+async fn logs_ship_while_the_relay_port_is_taken_and_the_relay_starts_once_it_is_free() {
+    let (url, stub) = start_stub().await;
+    let e = env(&url);
+    append(
+        &e.claude.join("projects/-Users-me-app/s1.jsonl"),
+        &format!("{}\n", line(1)),
+    );
+    let taken = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = taken.local_addr().unwrap();
+    let cfg = e.cfg.clone();
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let handle = tokio::spawn(async move {
+        let opts = husk_collector::daemon::RunOptions {
+            interval: Duration::from_millis(50),
+            relay_addr: Some(addr),
+            since: None,
+        };
+        husk_collector::daemon::run(&cfg, opts, async {
+            let _ = stopped.await;
+        })
+        .await
+    });
+    assert!(wait_until(|| sent_events(&stub).len() == 1).await);
+    drop(taken);
+    let mut is_relaying = false;
+    for _ in 0..100 {
+        is_relaying = tokio::net::TcpStream::connect(addr).await.is_ok();
+        if is_relaying {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(is_relaying);
+    stop.send(()).unwrap();
+    handle.await.unwrap().unwrap();
+}
+
+fn git(dir: &Path, args: &[&str]) {
+    fs::create_dir_all(dir).unwrap();
+    let status = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .status()
+        .unwrap();
+    assert!(status.success(), "git {args:?}");
+}
+
+async fn lines_sent_from(cwd: &Path, filter: impl Fn(&mut Config)) -> usize {
+    let (url, stub) = start_stub().await;
+    let mut e = env(&url);
+    filter(&mut e.cfg);
+    fs::create_dir_all(e.claude.join("projects/-p")).unwrap();
+    append(
+        &e.claude.join("projects/-p/s.jsonl"),
+        &format!("{{\"cwd\":\"{}\"}}\n", cwd.display()),
+    );
+    run_pass(&e.cfg).await.unwrap();
+    sent_events(&stub).len()
+}
+
+#[tokio::test]
+async fn exclude_remotes_looks_at_every_remote_and_withholds_when_git_cannot_say() {
+    let dir = tempfile::tempdir().unwrap();
+    let exclude = |c: &mut Config| c.targets[0].exclude_remotes = vec!["ACME/*".into()];
+    let at = |name: &str| dir.path().join(name);
+
+    git(&at("no-origin"), &["init", "-q"]);
+    git(
+        &at("no-origin"),
+        &["remote", "add", "upstream", "git@github.com:acme/x.git"],
+    );
+    git_repo(&at("fork"), "git@github.com:me/x.git");
+    git(
+        &at("fork"),
+        &["remote", "add", "upstream", "git@github.com:acme/x.git"],
+    );
+    git_repo(&at("other-case"), "git@github.com:Acme/x.git");
+    fs::create_dir_all(at("broken/.git")).unwrap();
+    git_repo(&at("mine"), "git@github.com:me/x.git");
+    git(&at("no-remotes"), &["init", "-q"]);
+    fs::create_dir_all(at("plain")).unwrap();
+
+    for (name, expected) in [
+        ("no-origin", 0),
+        ("fork", 0),
+        ("other-case", 0),
+        ("broken", 0),
+        ("gone", 0),
+        ("mine", 1),
+        ("no-remotes", 1),
+        ("plain", 1),
+    ] {
+        assert_eq!(
+            lines_sent_from(&at(name), exclude).await,
+            expected,
+            "{name}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn include_remotes_ignores_case() {
+    let dir = tempfile::tempdir().unwrap();
+    git_repo(dir.path(), "git@github.com:Acme/App.git");
+    let include = |c: &mut Config| c.targets[0].include_remotes = vec!["acme/app".into()];
+    assert_eq!(lines_sent_from(dir.path(), include).await, 1);
+}
+
+#[tokio::test]
+async fn exclude_paths_covers_folders_that_are_gone_linked_or_unreadable() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    fs::create_dir_all(root.join("disk/secret")).unwrap();
+    fs::create_dir_all(root.join("locked")).unwrap();
+    fs::set_permissions(root.join("locked"), fs::Permissions::from_mode(0o000)).unwrap();
+    symlink(root.join("disk"), root.join("link")).unwrap();
+    symlink(root.join("gone-disk/secret"), root.join("dangling")).unwrap();
+    let exclude = |c: &mut Config| {
+        c.exclude_paths = vec![root.join("disk/secret"), root.join("gone-disk/secret")];
+    };
+
+    for (cwd, expected) in [
+        ("link/secret/gone", 0),
+        ("dangling/app", 0),
+        ("locked/app", 0),
+        ("disk/secret-other/gone", 1),
+        ("link/open", 1),
+    ] {
+        assert_eq!(
+            lines_sent_from(&root.join(cwd), exclude).await,
+            expected,
+            "{cwd}"
+        );
+    }
+    if cfg!(target_os = "macos") {
+        let sent = lines_sent_from(&root.join("disk/SECRET/gone"), exclude).await;
+        assert_eq!(sent, 0);
+    }
+    fs::set_permissions(root.join("locked"), fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+#[tokio::test]
+async fn cursors_from_the_first_version_are_not_given_to_a_new_server() {
+    let mut e = env("https://old");
+    let home = e.cfg.husk_home.clone();
+    fs::create_dir_all(&home).unwrap();
+    fs::write(home.join("collector-state.json"), r#"{"streams":{}}"#).unwrap();
+    fs::write(home.join("credentials.json"), r#"{"url":"https://old"}"#).unwrap();
+    husk_collector::config_file::point_server(&home, "https://new").unwrap();
+    e.cfg.targets = vec![target("default", "https://new")];
+    load_target_state(&e.cfg, &e.cfg.targets[0]).unwrap();
+    assert!(home.join("collector-state.json").exists());
+    e.cfg.targets = vec![target("default", "https://old")];
+    load_target_state(&e.cfg, &e.cfg.targets[0]).unwrap();
+    assert!(home.join("targets/default/state.json").exists());
+}
+
+#[tokio::test]
+async fn an_exclusion_that_appears_after_startup_is_honoured() {
+    let (url, stub) = start_stub().await;
+    let mut e = env(&url);
+    let root = e.cfg.husk_home.parent().unwrap().canonicalize().unwrap();
+    fs::create_dir_all(root.join("disk/app")).unwrap();
+    e.cfg.exclude_paths = vec![root.join("mounted")];
+    let srcs = sources::enabled_sources(&e.cfg);
+    let shipper = Shipper::new(&url, "husk_test", "h").unwrap();
+    let mut collector = Collector::new(&e.cfg, &e.cfg.targets[0], &shipper);
+    let mut state = State::default();
+    let opts = PassOptions {
+        since: None,
+        dry_run: false,
+    };
+    let log = e.claude.join("projects/-p/s.jsonl");
+    fs::create_dir_all(log.parent().unwrap()).unwrap();
+    let line = format!("{{\"cwd\":\"{}\"}}\n", root.join("disk/app").display());
+
+    append(&log, &line);
+    collector.pass(&srcs, &mut state, &opts).await.unwrap();
+    assert_eq!(sent_events(&stub).len(), 1);
+    std::os::unix::fs::symlink(root.join("disk"), root.join("mounted")).unwrap();
+    append(&log, &line);
+    collector.pass(&srcs, &mut state, &opts).await.unwrap();
+    assert_eq!(sent_events(&stub).len(), 1);
+}
+
+#[tokio::test]
+async fn an_unreadable_folder_does_not_hold_back_its_neighbours() {
+    use std::os::unix::fs::PermissionsExt;
+    let (url, stub) = start_stub().await;
+    let mut e = env(&url);
+    e.cfg.sources = vec!["claude-code".into(), "codex".into(), "pi".into()];
+    let root = e.cfg.husk_home.parent().unwrap().to_path_buf();
+    let mut locked = Vec::new();
+    for (folder, file) in [
+        ("claude/projects", "s.jsonl"),
+        ("codex/sessions/2026/12", "rollout-s.jsonl"),
+        ("pi", "s.jsonl"),
+    ] {
+        let blocked = root.join(folder).join("01");
+        fs::create_dir_all(&blocked).unwrap();
+        fs::set_permissions(&blocked, fs::Permissions::from_mode(0o000)).unwrap();
+        locked.push(blocked);
+        let open = root.join(folder).join("02");
+        fs::create_dir_all(&open).unwrap();
+        append(&open.join(file), &format!("{}\n", line(1)));
+    }
+    let results = root.join("claude/projects/02/s/tool-results");
+    fs::create_dir_all(&results).unwrap();
+    fs::write(results.join("out.txt"), "x").unwrap();
+
+    let summary = run_pass(&e.cfg).await.unwrap();
+    for blocked in locked {
+        fs::set_permissions(&blocked, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    assert_eq!(sent_events(&stub).len(), 3);
+    assert_eq!(summary.blobs_uploaded, 1);
+    assert!(summary.unreadable >= 3);
+}
+
+#[tokio::test]
+async fn a_remote_recorded_by_codex_does_not_vouch_for_the_ones_git_cannot_list() {
+    type Filter = fn(&mut Config);
+    let cases: [(&str, Filter, usize); 4] = [
+        (
+            "other excluded",
+            |c| c.targets[0].exclude_remotes = vec!["acme/*".into()],
+            0,
+        ),
+        (
+            "recorded excluded",
+            |c| c.targets[0].exclude_remotes = vec!["me/*".into()],
+            0,
+        ),
+        (
+            "recorded included",
+            |c| c.targets[0].include_remotes = vec!["me/*".into()],
+            2,
+        ),
+        (
+            "included with exclusions",
+            |c| {
+                c.targets[0].include_remotes = vec!["me/*".into()];
+                c.targets[0].exclude_remotes = vec!["acme/*".into()];
+            },
+            0,
+        ),
+    ];
+    for (name, filter, expected) in cases {
+        let (url, stub) = start_stub().await;
+        let mut e = env(&url);
+        e.cfg.sources = vec!["codex".into()];
+        filter(&mut e.cfg);
+        let day = e.cfg.codex_dir.join("sessions/2026/12/01");
+        fs::create_dir_all(&day).unwrap();
+        append(
+            &day.join("rollout-a.jsonl"),
+            "{\"type\":\"session_meta\",\"payload\":{\"cwd\":\"/nonexistent/app\",\"git\":{\"repository_url\":\"https://github.com/me/app.git\"}}}\n{\"type\":\"turn_context\",\"payload\":{\"cwd\":\"/nonexistent/app\"}}\n",
+        );
+        run_pass(&e.cfg).await.unwrap();
+        assert_eq!(sent_events(&stub).len(), expected, "{name}");
+    }
+}
+
+#[tokio::test]
+async fn codex_turns_stay_excluded_after_the_folder_stopped_being_that_repository() {
+    let (url, stub) = start_stub().await;
+    let mut e = env(&url);
+    e.cfg.sources = vec!["codex".into()];
+    e.cfg.targets[0].exclude_remotes = vec!["acme/*".into()];
+    let day = e.cfg.codex_dir.join("sessions/2026/12/01");
+    fs::create_dir_all(&day).unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let cwd = folder.path().to_str().unwrap();
+    append(
+        &day.join("rollout-a.jsonl"),
+        &[
+            serde_json::json!({"type": "session_meta", "payload": {"cwd": cwd, "git": {"repository_url": "https://github.com/acme/secret.git"}}}),
+            serde_json::json!({"type": "turn_context", "payload": {"cwd": cwd}}),
+            serde_json::json!({"type": "response_item", "payload": {"type": "message"}}),
+        ]
+        .map(|line| format!("{line}\n"))
+        .concat(),
+    );
+    run_pass(&e.cfg).await.unwrap();
+    assert_eq!(sent_events(&stub).len(), 0);
 }

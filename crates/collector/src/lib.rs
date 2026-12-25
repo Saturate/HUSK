@@ -3,9 +3,12 @@
 pub mod claude_settings;
 pub mod collect;
 pub mod config;
+pub mod config_file;
 pub mod cursor;
 pub mod daemon;
+pub mod files;
 pub mod locations;
+pub mod paths;
 pub mod project;
 pub mod relay;
 pub mod session_context;

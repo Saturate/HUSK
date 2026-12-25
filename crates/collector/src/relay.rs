@@ -6,6 +6,7 @@
 //! hangs instead of refusing would otherwise make exporters time out (and
 //! cancel the request) before anything was saved.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -48,12 +49,14 @@ pub struct Relay {
     wake: Notify,
     seq: AtomicU64,
     pub dropped: AtomicU64,
+    key_refused: std::sync::Mutex<HashSet<String>>,
 }
 
 enum Forward {
     Accepted,
     /// The server refused the payload itself; retrying would not help.
     Rejected(StatusCode),
+    KeyRefused(StatusCode),
     Unavailable,
 }
 
@@ -134,7 +137,12 @@ impl Relay {
             wake: Notify::new(),
             seq: AtomicU64::new(0),
             dropped: AtomicU64::new(0),
+            key_refused: std::sync::Mutex::default(),
         }))
+    }
+
+    fn refused_targets(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
+        self.key_refused.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     pub fn router(self: &Arc<Self>) -> Router {
@@ -164,6 +172,7 @@ impl Relay {
         match req.send().await {
             Ok(r) if r.status().is_success() => Forward::Accepted,
             Ok(r) if is_retryable(r.status()) => Forward::Unavailable,
+            Ok(r) if matches!(r.status().as_u16(), 401 | 403) => Forward::KeyRefused(r.status()),
             Ok(r) => Forward::Rejected(r.status()),
             Err(_) => Forward::Unavailable,
         }
@@ -307,6 +316,7 @@ impl Relay {
                     {
                         return Err(e.into());
                     }
+                    self.refused_targets().remove(&target.name);
                     sent += 1;
                 }
                 Forward::Rejected(status) => {
@@ -320,6 +330,15 @@ impl Relay {
                     {
                         return Err(e.into());
                     }
+                }
+                Forward::KeyRefused(status) => {
+                    if self.refused_targets().insert(target.name.clone()) {
+                        tracing::error!(
+                            "{} refused the API key ({status}); keeping OTLP requests until it works",
+                            target.name
+                        );
+                    }
+                    blocked.push(entry.signal);
                 }
                 Forward::Unavailable => blocked.push(entry.signal),
             }

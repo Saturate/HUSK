@@ -3,9 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use anyhow::Result;
-
-use super::subdirs;
+use super::Discovered;
 
 pub struct BlobFile {
     pub source: &'static str,
@@ -14,51 +12,81 @@ pub struct BlobFile {
     pub rel: String,
 }
 
-/// Claude Code side files next to the transcripts.
-pub fn claude_code(root: &Path) -> Result<Vec<BlobFile>> {
+const UUID_LEN: usize = 36;
+
+impl BlobFile {
+    /// The session this file belongs to, when its path names one.
+    pub fn session(&self) -> Option<&str> {
+        let mut parts = self.rel.split('/');
+        match self.source {
+            "claude-code-tool-results" => parts.nth(2),
+            "claude-code-file-history" | "claude-code-tasks" => parts.nth(1),
+            "claude-code-todos" => parts.nth(1)?.get(..UUID_LEN),
+            _ => None,
+        }
+    }
+}
+
+/// Claude Code side files next to the transcripts, and the folders that
+/// couldn't be read.
+pub fn claude_code(root: &Path) -> (Vec<BlobFile>, Vec<(PathBuf, anyhow::Error)>) {
     let mut out = Vec::new();
-    for project in subdirs(&root.join("projects"))? {
-        for session in subdirs(&project)? {
+    let mut found = Discovered::default();
+    for project in found.subdirs(&root.join("projects")) {
+        for session in found.subdirs(&project) {
             walk(
                 root,
                 &session.join("tool-results"),
                 "claude-code-tool-results",
                 &mut out,
-            )?;
+                &mut found.unreadable,
+            );
         }
     }
-    walk(
-        root,
-        &root.join("file-history"),
-        "claude-code-file-history",
-        &mut out,
-    )?;
-    walk(
-        root,
-        &root.join("sessions"),
-        "claude-code-sessions",
-        &mut out,
-    )?;
-    walk(root, &root.join("todos"), "claude-code-todos", &mut out)?;
-    walk(root, &root.join("plans"), "claude-code-plans", &mut out)?;
-    walk(root, &root.join("tasks"), "claude-code-tasks", &mut out)?;
-    Ok(out)
+    for (folder, source) in [
+        ("file-history", "claude-code-file-history"),
+        ("sessions", "claude-code-sessions"),
+        ("todos", "claude-code-todos"),
+        ("plans", "claude-code-plans"),
+        ("tasks", "claude-code-tasks"),
+    ] {
+        walk(
+            root,
+            &root.join(folder),
+            source,
+            &mut out,
+            &mut found.unreadable,
+        );
+    }
+    (out, found.unreadable)
 }
 
 /// Every regular file under `dir`, recursively, in a stable order. Symlinks
 /// are not followed, so a link can't pull in files from elsewhere.
-fn walk(root: &Path, dir: &Path, source: &'static str, out: &mut Vec<BlobFile>) -> Result<()> {
-    let mut entries: Vec<_> = match std::fs::read_dir(dir) {
-        Ok(e) => e.collect::<std::io::Result<_>>()?,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(e.into()),
+fn walk(
+    root: &Path,
+    dir: &Path,
+    source: &'static str,
+    out: &mut Vec<BlobFile>,
+    unreadable: &mut Vec<(PathBuf, anyhow::Error)>,
+) {
+    let listed = std::fs::read_dir(dir).and_then(Iterator::collect::<std::io::Result<Vec<_>>>);
+    let mut entries = match listed {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+        Err(e) => {
+            unreadable.push((dir.to_path_buf(), e.into()));
+            return;
+        }
     };
     entries.sort_by_key(|e| e.file_name());
     for entry in entries {
-        let kind = entry.file_type()?;
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
         let path = entry.path();
         if kind.is_dir() {
-            walk(root, &path, source, out)?;
+            walk(root, &path, source, out, unreadable);
         } else if kind.is_file() {
             let rel = path
                 .strip_prefix(root)
@@ -68,7 +96,6 @@ fn walk(root: &Path, dir: &Path, source: &'static str, out: &mut Vec<BlobFile>) 
             out.push(BlobFile { source, path, rel });
         }
     }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -90,7 +117,7 @@ mod tests {
         fs::write(root.join("sessions/123.json"), "{}").unwrap();
 
         let found: Vec<_> = claude_code(root)
-            .unwrap()
+            .0
             .into_iter()
             .map(|b| (b.source, b.rel))
             .collect();

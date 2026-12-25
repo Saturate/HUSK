@@ -67,10 +67,18 @@ impl OpenCode {
         Ok(has_v2.then_some(conn))
     }
 
-    pub fn streams(&self, conn: &Connection) -> Result<Vec<Stream>> {
-        let mut stmt =
-            conn.prepare("SELECT id, directory FROM session_v2 ORDER BY time_created, id")?;
-        let rows = stmt.query_map([], |r| {
+    /// Every session, or those with a message updated since `since`.
+    pub fn streams(&self, conn: &Connection, since: Option<SystemTime>) -> Result<Vec<Stream>> {
+        let since_ms = since
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .and_then(|d| i64::try_from(d.as_millis()).ok());
+        let mut stmt = conn.prepare(
+            "SELECT id, directory FROM session_v2 s
+             WHERE ?1 IS NULL OR EXISTS (
+               SELECT 1 FROM session_message m WHERE m.session_id = s.id AND m.time_updated >= ?1)
+             ORDER BY time_created, id",
+        )?;
+        let rows = stmt.query_map([since_ms], |r| {
             Ok(Stream {
                 session_id: r.get(0)?,
                 directory: r.get(1)?,
@@ -205,7 +213,7 @@ mod tests {
         );
         let oc = OpenCode::new(path);
         let conn = oc.open().unwrap().unwrap();
-        let streams = oc.streams(&conn).unwrap();
+        let streams = oc.streams(&conn, None).unwrap();
         assert_eq!(
             streams
                 .iter()
@@ -221,6 +229,23 @@ mod tests {
         assert_eq!(first["session_id"], "ses_a");
         assert_eq!(first["data"]["text"], "hi");
         assert_eq!(oc.read(&conn, "ses_a", 1, 100).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn since_leaves_out_sessions_untouched_after_it() {
+        let (_d, path) = fixture();
+        insert(&path, "old", "ses_a", "user", 0, 1, "{}");
+        insert(&path, "new", "ses_b", "user", 0, 5_000, "{}");
+        let oc = OpenCode::new(path);
+        let conn = oc.open().unwrap().unwrap();
+        let since = UNIX_EPOCH + Duration::from_secs(2);
+        let ids: Vec<_> = oc
+            .streams(&conn, Some(since))
+            .unwrap()
+            .into_iter()
+            .map(|s| s.session_id)
+            .collect();
+        assert_eq!(ids, ["ses_b"]);
     }
 
     #[test]

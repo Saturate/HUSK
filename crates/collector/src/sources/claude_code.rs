@@ -1,9 +1,8 @@
 use std::path::{Path, PathBuf};
 
-use anyhow::Result;
 use serde::Deserialize;
 
-use super::{FileSource, LineHint, files_with_ext, subdirs};
+use super::{Discovered, FileSource, LineHint};
 
 /// Claude Code transcripts: `~/.claude/projects/<dir>/<session>.jsonl` and
 /// subagent transcripts in `<dir>/<session>/subagents/*.jsonl`.
@@ -33,15 +32,15 @@ impl FileSource for ClaudeCode {
         &self.root
     }
 
-    fn discover(&self) -> Result<Vec<PathBuf>> {
-        let mut files = Vec::new();
-        for project in subdirs(&self.root.join("projects"))? {
-            files.extend(files_with_ext(&project, "jsonl")?);
-            for session in subdirs(&project)? {
-                files.extend(files_with_ext(&session.join("subagents"), "jsonl")?);
+    fn discover(&self) -> Discovered {
+        let mut found = Discovered::default();
+        for project in found.subdirs(&self.root.join("projects")) {
+            found.add_files(&project, "jsonl");
+            for session in found.subdirs(&project) {
+                found.add_files(&session.join("subagents"), "jsonl");
             }
         }
-        Ok(files)
+        found
     }
 
     fn hint(&self, line: &str) -> LineHint {
@@ -75,7 +74,7 @@ mod tests {
         let src = ClaudeCode::new(dir.path().to_path_buf());
         let rel: Vec<_> = src
             .discover()
-            .unwrap()
+            .files
             .iter()
             .map(|f| {
                 f.strip_prefix(dir.path())

@@ -72,7 +72,30 @@ fn xml_escape(s: &str) -> String {
         .replace('"', "&quot;")
 }
 
+const TOOL_DIR_VARS_A_LAUNCH_AGENT_MISSES: [&str; 5] = [
+    "CLAUDE_CONFIG_DIR",
+    "CODEX_HOME",
+    "PI_CODING_AGENT_DIR",
+    "PI_CODING_AGENT_SESSION_DIR",
+    "XDG_DATA_HOME",
+];
+
+fn tool_dirs_env() -> String {
+    TOOL_DIR_VARS_A_LAUNCH_AGENT_MISSES
+        .iter()
+        .filter_map(|name| std::env::var(name).ok().map(|value| (name, value)))
+        .filter(|(_, value)| !value.is_empty())
+        .map(|(name, value)| {
+            format!(
+                "\t\t<key>{name}</key>\n\t\t<string>{}</string>\n",
+                xml_escape(&value)
+            )
+        })
+        .collect()
+}
+
 pub fn plist(husk_home: &Path) -> String {
+    let tool_dirs = tool_dirs_env();
     let bin = xml_escape(&installed_binary(husk_home).to_string_lossy());
     let home = xml_escape(&husk_home.to_string_lossy());
     let log = xml_escape(&husk_home.join("collector.log").to_string_lossy());
@@ -92,7 +115,7 @@ pub fn plist(husk_home: &Path) -> String {
 	<dict>
 		<key>HUSK_HOME</key>
 		<string>{home}</string>
-	</dict>
+{tool_dirs}	</dict>
 	<key>RunAtLoad</key>
 	<true/>
 	<key>KeepAlive</key>
@@ -197,10 +220,9 @@ pub fn status(husk_home: &Path) -> Result<Status> {
             };
             let (mut files, mut files_pending) = (0, 0);
             for source in file_sources.iter().filter(|s| s.name() == name) {
-                if let Ok(s) = source_status(source.as_ref(), &cfg, target, &state) {
-                    files += s.files;
-                    files_pending += s.files_pending;
-                }
+                let s = source_status(source.as_ref(), &cfg, target, &state);
+                files += s.files;
+                files_pending += s.files_pending;
             }
             Tool {
                 name,
@@ -243,23 +265,15 @@ pub fn set_tool(husk_home: &Path, name: &str, enabled: bool) -> Result<()> {
         .collect();
     sources.dedup();
 
-    let path = husk_home.join("husk.toml");
-    let mut doc: toml::Table = match fs::read_to_string(&path) {
-        Ok(text) => text.parse().context("parsing husk.toml")?,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => toml::Table::new(),
-        Err(e) => return Err(e.into()),
-    };
-    let collector = doc
-        .entry("collector")
-        .or_insert_with(|| toml::Value::Table(toml::Table::new()));
-    let Some(table) = collector.as_table_mut() else {
-        bail!("[collector] in husk.toml is not a table");
-    };
-    table.insert(
-        "sources".into(),
-        toml::Value::Array(sources.into_iter().map(toml::Value::String).collect()),
-    );
-    fs::write(&path, toml::to_string_pretty(&doc)?)?;
+    husk_collector::config_file::edit(husk_home, |doc| {
+        let collector = doc.entry("collector").or_insert_with(toml_edit::table);
+        let Some(table) = collector.as_table_like_mut() else {
+            bail!("[collector] in husk.toml is not a table");
+        };
+        let sources: toml_edit::Array = sources.into_iter().collect();
+        table.insert("sources", toml_edit::value(sources));
+        Ok(())
+    })?;
     if plist_path()?.exists() {
         restart()?;
     }
@@ -275,7 +289,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         fs::write(
             dir.path().join("husk.toml"),
-            "[server]\nport = 3000\n\n[collector]\nserver_url = \"http://127.0.0.1:3000\"\n",
+            "# my server\n[server]\nport = 3000\n\n[collector]\nserver_url = \"http://127.0.0.1:3000\"\n",
         )
         .unwrap();
         fs::write(
@@ -286,22 +300,10 @@ mod tests {
         // SAFETY: single-threaded within this test; no other test reads HUSK_HOME.
         unsafe { std::env::set_var("HUSK_HOME", dir.path()) };
         set_tool(dir.path(), "codex", false).unwrap();
-        let doc: toml::Table = fs::read_to_string(dir.path().join("husk.toml"))
-            .unwrap()
-            .parse()
-            .unwrap();
-        assert_eq!(doc["server"]["port"].as_integer(), Some(3000));
         assert_eq!(
-            doc["collector"]["server_url"].as_str(),
-            Some("http://127.0.0.1:3000")
+            fs::read_to_string(dir.path().join("husk.toml")).unwrap(),
+            "# my server\n[server]\nport = 3000\n\n[collector]\nserver_url = \"http://127.0.0.1:3000\"\nsources = [\"claude-code\", \"opencode\", \"pi\"]\n"
         );
-        let sources: Vec<&str> = doc["collector"]["sources"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter_map(toml::Value::as_str)
-            .collect();
-        assert_eq!(sources, ["claude-code", "opencode", "pi"]);
         assert!(set_tool(dir.path(), "cursor", true).is_err());
     }
 

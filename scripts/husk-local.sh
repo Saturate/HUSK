@@ -25,7 +25,17 @@ say() { printf '%s\n' "$*" >&2; }
 die() { say "error: $*"; exit 1; }
 
 port_in_use() { lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1; }
-pid_alive() { [[ -f "$1" ]] && kill -0 "$(cat "$1")" 2>/dev/null; }
+
+is_running() {
+	local pidfile="$LOCAL_HOME/$1.pid" expected command
+	case "$1" in
+	server) expected="src/index.ts" ;;
+	collector) expected="husk-collector" ;;
+	esac
+	[[ -f "$pidfile" ]] || return 1
+	command="$(ps -p "$(cat "$pidfile")" -o command= 2>/dev/null)" || return 1
+	[[ "$command" == *"$expected"* ]]
+}
 
 json_field() { # json_field <field>  (reads JSON on stdin)
 	bun -e "const d = await Bun.stdin.json(); const v = d[process.argv[1]]; if (v === undefined) process.exit(1); console.log(v);" "$1"
@@ -40,7 +50,7 @@ wait_for_health() {
 }
 
 start_server() {
-	if pid_alive "$LOCAL_HOME/server.pid"; then
+	if is_running server; then
 		say "server already running on $URL"
 		return
 	fi
@@ -52,7 +62,8 @@ start_server() {
 	say "starting server on $URL (data in $LOCAL_HOME)"
 	(
 		cd "$REPO/apps/server"
-		HUSK_PORT="$PORT" \
+		HUSK_HOST=127.0.0.1 \
+			HUSK_PORT="$PORT" \
 			HUSK_DB_PATH="$LOCAL_HOME/husk.db" \
 			HUSK_RAW_DIR="$LOCAL_HOME/raw" \
 			HUSK_STORAGE="${HUSK_STORAGE:-sqlite-vec}" \
@@ -67,17 +78,18 @@ start_server() {
 # for the collector. Both are kept in $LOCAL_HOME with mode 0600.
 setup_credentials() {
 	[[ -f "$LOCAL_HOME/credentials.json" ]] && return
-	local password cookie key
+	local password login cookie key
 	# Not `tr </dev/urandom | head`: with pipefail the SIGPIPE ends the script.
 	password="$(bun -e 'console.log(crypto.randomUUID().replaceAll("-", ""))')"
-	curl -sf -X POST "$URL/setup" -H 'Content-Type: application/json' \
-		-d "{\"username\":\"admin\",\"password\":\"$password\"}" >/dev/null ||
+	login="{\"username\":\"admin\",\"password\":\"$password\"}"
+	printf '%s' "$login" | curl -sf -X POST "$URL/setup" -H 'Content-Type: application/json' \
+		-d @- >/dev/null ||
 		die "admin setup failed (does $LOCAL_HOME/husk.db already have users? remove $LOCAL_HOME to start over)"
 	(umask 077 && printf 'username: admin\npassword: %s\n' "$password" >"$LOCAL_HOME/admin.txt")
-	cookie="$(curl -sf -D - -o /dev/null -X POST "$URL/api/auth/login" -H 'Content-Type: application/json' \
-		-d "{\"username\":\"admin\",\"password\":\"$password\"}" | sed -n 's/.*\(husk_session=[^;]*\).*/\1/p')"
+	cookie="$(printf '%s' "$login" | curl -sf -D - -o /dev/null -X POST "$URL/api/auth/login" \
+		-H 'Content-Type: application/json' -d @- | sed -n 's/.*\(husk_session=[^;]*\).*/\1/p')"
 	[[ -n "$cookie" ]] || die "login failed"
-	key="$(curl -sf -X POST "$URL/api/keys" -H 'Content-Type: application/json' -H "Cookie: $cookie" \
+	key="$(printf 'Cookie: %s\n' "$cookie" | curl -sf -X POST "$URL/api/keys" -H 'Content-Type: application/json' -H @- \
 		-d '{"label":"husk-collector (local)"}' | json_field key)" || die "creating the collector key failed"
 	(umask 077 && printf '{"url":"%s","apiKey":"%s"}\n' "$URL" "$key" >"$LOCAL_HOME/credentials.json")
 	say "admin login saved to $LOCAL_HOME/admin.txt"
@@ -95,7 +107,7 @@ EOF
 
 start_collector() {
 	local since="$1"
-	if pid_alive "$LOCAL_HOME/collector.pid"; then
+	if is_running collector; then
 		say "collector already running"
 		return
 	fi
@@ -115,7 +127,7 @@ start_collector() {
 
 stop() {
 	local name="$1" pidfile="$LOCAL_HOME/$1.pid"
-	if pid_alive "$pidfile"; then
+	if is_running "$name"; then
 		local pid
 		pid="$(cat "$pidfile")"
 		kill "$pid"
@@ -151,7 +163,7 @@ cmd_up() {
 
 cmd_status() {
 	if curl -sf "$URL/health" >/dev/null 2>&1; then say "server:    up on $URL"; else say "server:    down"; fi
-	if pid_alive "$LOCAL_HOME/collector.pid"; then say "collector: running"; else say "collector: stopped"; fi
+	if is_running collector; then say "collector: running"; else say "collector: stopped"; fi
 	[[ -x "$COLLECTOR" && -f "$LOCAL_HOME/credentials.json" ]] && HUSK_HOME="$LOCAL_HOME" HUSK_URL="$URL" "$COLLECTOR" status
 }
 

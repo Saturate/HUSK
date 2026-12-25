@@ -1,10 +1,12 @@
 use std::collections::BTreeMap;
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader, Seek, SeekFrom, Write};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::Path;
+use std::time::UNIX_EPOCH;
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 /// Per-stream read position. Only advanced after the server accepted the
 /// lines before it.
@@ -28,6 +30,65 @@ pub struct StreamState {
     pub git_branch: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub git_remote: Option<String>,
+    /// A filter kept lines of this file back, so its side files stay back too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub withheld: bool,
+    /// `tail_hash` at `offset`; cursors from before it was recorded have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tail: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mtime_ns: Option<u64>,
+}
+
+impl StreamState {
+    pub fn is_rewritten(&self, path: &Path, len: u64, mtime_ns: Option<u64>) -> Result<bool> {
+        if len < self.offset {
+            return Ok(true);
+        }
+        let Some(tail) = &self.tail else {
+            return Ok(false);
+        };
+        if len == self.offset && mtime_ns == self.mtime_ns {
+            return Ok(false);
+        }
+        Ok(tail_hash(path, self.offset)? != *tail)
+    }
+
+    pub fn restarted(&self) -> StreamState {
+        StreamState {
+            generation: self.generation + 1,
+            skipped_lines: self.skipped_lines,
+            withheld: self.withheld,
+            ..StreamState::default()
+        }
+    }
+
+    pub fn move_to(&mut self, offset: u64, tail: Option<String>, mtime_ns: Option<u64>) {
+        self.offset = offset;
+        self.tail = tail;
+        self.mtime_ns = mtime_ns;
+    }
+}
+
+const TAIL_BYTES: u64 = 256;
+
+/// Fingerprint of the bytes just before `offset`.
+pub fn tail_hash(path: &Path, offset: u64) -> Result<String> {
+    let start = offset.saturating_sub(TAIL_BYTES);
+    let mut file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
+    file.seek(SeekFrom::Start(start))?;
+    let mut bytes = Vec::new();
+    file.take(offset - start).read_to_end(&mut bytes)?;
+    Ok(Sha256::digest(&bytes)
+        .iter()
+        .take(12)
+        .map(|b| format!("{b:02x}"))
+        .collect())
+}
+
+pub fn mtime_ns(meta: &fs::Metadata) -> Option<u64> {
+    let since_epoch = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
+    u64::try_from(since_epoch.as_nanos()).ok()
 }
 
 /// Last uploaded version of a blob file. Size and mtime let a pass skip
@@ -134,6 +195,7 @@ pub fn read_lines(
         }
         if content.len() > max_line {
             skipped += 1;
+            used += encoded_cost(content, per_line_overhead);
             oversized.push((line_start, content.to_vec()));
             continue;
         }
@@ -208,6 +270,13 @@ mod tests {
         assert_eq!(r.skipped, 1);
         assert_eq!(r.oversized, [(6, b"this-line-is-too-long".to_vec())]);
         assert_eq!(r.next_offset, 31);
+    }
+
+    #[test]
+    fn oversized_lines_count_toward_the_budget() {
+        let f = file_with(&format!("{}\n", "x".repeat(100)).repeat(30));
+        let r = read_lines(f.path(), 0, 150, usize::MAX, 10, 0).unwrap();
+        assert_eq!(r.oversized.len(), 2);
     }
 
     #[test]

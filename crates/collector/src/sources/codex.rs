@@ -1,9 +1,8 @@
 use std::path::{Path, PathBuf};
 
-use anyhow::Result;
 use serde::Deserialize;
 
-use super::{FileSource, LineHint, files_with_ext, subdirs};
+use super::{Discovered, FileSource, LineHint};
 
 /// Codex CLI rollouts: `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`, and
 /// `~/.codex/archived_sessions/*.jsonl` once archived.
@@ -51,25 +50,18 @@ impl FileSource for Codex {
         &self.root
     }
 
-    fn discover(&self) -> Result<Vec<PathBuf>> {
-        let mut files = Vec::new();
-        for year in subdirs(&self.root.join("sessions"))? {
-            for month in subdirs(&year)? {
-                for day in subdirs(&month)? {
-                    files.extend(
-                        files_with_ext(&day, "jsonl")?
-                            .into_iter()
-                            .filter(|p| is_rollout(p)),
-                    );
+    fn discover(&self) -> Discovered {
+        let mut found = Discovered::default();
+        for year in found.subdirs(&self.root.join("sessions")) {
+            for month in found.subdirs(&year) {
+                for day in found.subdirs(&month) {
+                    found.add_files(&day, "jsonl");
                 }
             }
         }
-        files.extend(
-            files_with_ext(&self.root.join("archived_sessions"), "jsonl")?
-                .into_iter()
-                .filter(|p| is_rollout(p)),
-        );
-        Ok(files)
+        found.add_files(&self.root.join("archived_sessions"), "jsonl");
+        found.files.retain(|p| is_rollout(p));
+        found
     }
 
     /// Only session_meta and turn_context lines say where the session runs;
@@ -115,7 +107,7 @@ mod tests {
         let src = Codex::new(dir.path().to_path_buf());
         let rel: Vec<_> = src
             .discover()
-            .unwrap()
+            .files
             .iter()
             .map(|f| {
                 f.strip_prefix(dir.path())

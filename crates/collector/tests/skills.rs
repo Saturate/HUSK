@@ -94,7 +94,28 @@ fn an_excluded_folder_stays_out_also_through_a_symlink() {
 fn a_target_limited_to_some_repositories_gets_no_skills() {
     let dir = tempfile::tempdir().unwrap();
     write_skill(dir.path(), "mine");
-    let mut limited = target();
-    limited.include_remotes = vec!["work/*".into()];
-    assert!(names(&config(dir.path()), &limited).is_empty());
+    let mut included = target();
+    included.include_remotes = vec!["work/*".into()];
+    let mut excluded = target();
+    excluded.exclude_remotes = vec!["work/*".into()];
+    for limited in [included, excluded] {
+        assert!(names(&config(dir.path()), &limited).is_empty());
+    }
+}
+
+#[test]
+fn a_skill_file_linked_from_an_excluded_folder_stays_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    write_skill(&root.join("private"), "secret");
+    fs::create_dir_all(root.join("claude/skills/mine")).unwrap();
+    std::os::unix::fs::symlink(
+        root.join("private/skills/secret/SKILL.md"),
+        root.join("claude/skills/mine/SKILL.md"),
+    )
+    .unwrap();
+    let mut cfg = config(&root.join("claude"));
+    assert_eq!(names(&cfg, &target()), ["mine"]);
+    cfg.exclude_paths = vec![root.join("private")];
+    assert!(names(&cfg, &target()).is_empty());
 }

@@ -3,7 +3,9 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 
+use crate::paths::PathFilter;
 use crate::project::Project;
 
 /// Server body cap is 16 MB; staying well under leaves room for JSON escaping.
@@ -27,14 +29,33 @@ pub struct Target {
     /// When set, only lines whose git remote matches one of these globs.
     pub include_remotes: Vec<String>,
     pub exclude_remotes: Vec<String>,
-    /// OTel exports carry no repository, so remote filters can't apply to
+    /// OTel exports carry no repository or folder, so filters can't apply to
     /// them; a filtered target doesn't get them unless this is set.
     pub relay_otlp: bool,
 }
 
 impl Target {
+    /// Cursors and spool belong to one server. The first server a target name
+    /// had keeps `targets/<name>`; any later one gets a folder inside it.
     pub fn dir(&self, husk_home: &Path) -> PathBuf {
-        husk_home.join("targets").join(&self.name)
+        let base = base_dir(husk_home, &self.name);
+        let id = server_id(&self.url);
+        match recorded_server(&base) {
+            Ok(Some(owner)) if server_id(&owner) != id => {
+                base.join(format!("server-{}", short_hash(&id)))
+            }
+            _ => base,
+        }
+    }
+
+    /// Whether this server is the one `targets/<name>` belongs to.
+    pub fn owns_base_dir(&self, husk_home: &Path) -> bool {
+        self.dir(husk_home) == base_dir(husk_home, &self.name)
+    }
+
+    /// Record which server `targets/<name>` belongs to, if nothing has yet.
+    pub fn claim_dir(&self, husk_home: &Path) -> Result<()> {
+        claim(husk_home, &self.name, &self.url)
     }
 
     pub fn state_path(&self, husk_home: &Path) -> PathBuf {
@@ -46,23 +67,92 @@ impl Target {
     }
 
     pub fn accepts_path(&self, path: &Path) -> bool {
-        !self.exclude_paths.iter().any(|p| path.starts_with(p))
+        PathFilter::new(&self.exclude_paths).allows(path)
     }
 
-    /// Lines without a git remote only go to targets that don't filter by remote.
-    pub fn accepts_project(&self, project: Option<&Project>) -> bool {
-        let remote = project.and_then(|p| p.git_remote.as_deref());
-        if !self.include_remotes.is_empty() {
-            match remote {
-                Some(r) if self.include_remotes.iter().any(|g| glob_match(g, r)) => {}
-                _ => return false,
-            }
-        }
-        match remote {
-            Some(r) => !self.exclude_remotes.iter().any(|g| glob_match(g, r)),
-            None => true,
-        }
+    pub fn filters_remotes(&self) -> bool {
+        !self.include_remotes.is_empty() || !self.exclude_remotes.is_empty()
     }
+
+    /// `include_remotes` looks at origin, or at every remote when there is no
+    /// origin. `exclude_remotes` looks at every remote, and lets nothing
+    /// through unless git listed them all. Case is ignored.
+    pub fn accepts_project(&self, project: Option<&Project>) -> bool {
+        if !self.filters_remotes() {
+            return true;
+        }
+        let Some(project) = project else {
+            return false;
+        };
+        let remotes = project.remotes.known();
+        let matches = |globs: &[String], remote: &String| {
+            let remote = remote.to_lowercase();
+            globs.iter().any(|g| glob_match(&g.to_lowercase(), &remote))
+        };
+        let is_included = self.include_remotes.is_empty()
+            || match &project.git_remote {
+                Some(origin) => matches(&self.include_remotes, origin),
+                None => remotes.iter().any(|r| matches(&self.include_remotes, r)),
+            };
+        let is_cleared = self.exclude_remotes.is_empty()
+            || (project.remotes.is_complete()
+                && !remotes.iter().any(|r| matches(&self.exclude_remotes, r)));
+        is_included && is_cleared
+    }
+}
+
+const SERVER_FILE: &str = "server-url";
+
+fn base_dir(husk_home: &Path, target: &str) -> PathBuf {
+    husk_home.join("targets").join(target)
+}
+
+fn recorded_server(base: &Path) -> Result<Option<String>> {
+    let text = read_optional(&base.join(SERVER_FILE))?.unwrap_or_default();
+    let url = text.trim();
+    Ok((!url.is_empty()).then(|| url.to_string()))
+}
+
+fn claim(husk_home: &Path, target: &str, url: &str) -> Result<()> {
+    let base = base_dir(husk_home, target);
+    if recorded_server(&base)?.is_some() {
+        return Ok(());
+    }
+    crate::files::replace(&base.join(SERVER_FILE), url.as_bytes())
+}
+
+pub(crate) fn claim_current_servers(husk_home: &Path) -> Result<()> {
+    let section = read_section(husk_home)?;
+    if section.targets.is_empty() {
+        let url = match section.server_url {
+            Some(url) => Some(url),
+            None => read_credentials(husk_home)?.url,
+        };
+        return url.map_or(Ok(()), |url| claim(husk_home, DEFAULT_TARGET, &url));
+    }
+    section
+        .targets
+        .iter()
+        .filter(|t| is_target_name(&t.name))
+        .try_for_each(|t| claim(husk_home, &t.name, &t.url))
+}
+
+fn server_id(url: &str) -> String {
+    url.trim_end_matches('/')
+        .to_ascii_lowercase()
+        .replacen("://localhost", "://127.0.0.1", 1)
+}
+
+pub(crate) fn is_same_server(a: &str, b: &str) -> bool {
+    server_id(a.trim()) == server_id(b.trim())
+}
+
+fn short_hash(text: &str) -> String {
+    Sha256::digest(text)
+        .iter()
+        .take(6)
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 /// `*` matches any run of characters, including `/`; everything else is literal.
@@ -113,7 +203,7 @@ impl Config {
     }
 
     pub fn is_excluded(&self, path: &Path) -> bool {
-        self.exclude_paths.iter().any(|p| path.starts_with(p))
+        !PathFilter::new(&self.exclude_paths).allows(path)
     }
 }
 
@@ -131,6 +221,7 @@ struct CollectorSection {
     max_batch_bytes: Option<usize>,
     spool_max_bytes: Option<u64>,
     relay_listen: Option<String>,
+    relay_otlp: Option<bool>,
     #[serde(default)]
     targets: Vec<TargetSection>,
 }
@@ -191,6 +282,64 @@ fn expand_tilde(raw: &str, home: &Path) -> PathBuf {
     }
 }
 
+fn expand_all(raw: &[String], home: &Path) -> Vec<PathBuf> {
+    raw.iter().map(|p| expand_tilde(p, home)).collect()
+}
+
+fn is_target_name(name: &str) -> bool {
+    (1..=32).contains(&name.len())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+}
+
+/// Claude Code's config folder, following its own `CLAUDE_CONFIG_DIR`.
+pub fn claude_dir() -> Result<PathBuf> {
+    let dir = ["HUSK_CLAUDE_DIR", "CLAUDE_CONFIG_DIR"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .find(|v| !v.is_empty());
+    match dir {
+        Some(dir) => Ok(PathBuf::from(dir)),
+        None => Ok(home_dir()?.join(".claude")),
+    }
+}
+
+fn read_section(husk_home: &Path) -> Result<CollectorSection> {
+    let path = husk_home.join("husk.toml");
+    let file: FileConfig = match read_optional(&path)? {
+        Some(text) => {
+            toml::from_str(&text).with_context(|| format!("parsing {}", path.display()))?
+        }
+        None => FileConfig::default(),
+    };
+    Ok(file.collector.unwrap_or_default())
+}
+
+fn read_credentials(husk_home: &Path) -> Result<Credentials> {
+    let path = husk_home.join("credentials.json");
+    match read_optional(&path)? {
+        Some(text) => {
+            serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))
+        }
+        None => Ok(Credentials::default()),
+    }
+}
+
+fn relay_listen_of(section: &CollectorSection) -> Result<std::net::SocketAddr> {
+    section
+        .relay_listen
+        .as_deref()
+        .unwrap_or(DEFAULT_RELAY_LISTEN)
+        .parse()
+        .context("[collector] relay_listen must be host:port")
+}
+
+/// Where the relay listens, readable before any server is set up.
+pub fn relay_listen(husk_home: &Path) -> Result<std::net::SocketAddr> {
+    relay_listen_of(&read_section(husk_home)?)
+}
+
 fn system_hostname() -> String {
     std::process::Command::new("hostname")
         .output()
@@ -218,6 +367,10 @@ fn resolve_targets(
     url_override: Option<String>,
     home: &Path,
 ) -> Result<Vec<Target>> {
+    let excludes_paths = section
+        .exclude_paths
+        .as_ref()
+        .is_some_and(|p| !p.is_empty());
     if section.targets.is_empty() {
         let url = url_override
             .or_else(|| env.url.clone())
@@ -237,19 +390,13 @@ fn resolve_targets(
             exclude_paths: vec![],
             include_remotes: vec![],
             exclude_remotes: vec![],
-            relay_otlp: true,
+            relay_otlp: section.relay_otlp.unwrap_or(!excludes_paths),
         }]);
     }
 
     let mut targets = Vec::new();
     for t in &section.targets {
-        if t.name.is_empty()
-            || t.name.len() > 32
-            || !t
-                .name
-                .chars()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
-        {
+        if !is_target_name(&t.name) {
             bail!(
                 "target name {:?} must be 1-32 characters of a-z, 0-9, - or _",
                 t.name
@@ -276,20 +423,21 @@ fn resolve_targets(
             name: t.name.clone(),
             url: t.url.trim_end_matches('/').to_string(),
             api_key,
-            exclude_paths: t
-                .exclude_paths
-                .iter()
-                .map(|p| expand_tilde(p, home))
-                .collect(),
+            exclude_paths: expand_all(&t.exclude_paths, home),
             include_remotes: t.include_remotes.clone(),
             exclude_remotes: t.exclude_remotes.clone(),
-            relay_otlp: t.relay_otlp.unwrap_or(t.include_remotes.is_empty()),
+            relay_otlp: t.relay_otlp.or(section.relay_otlp).unwrap_or(
+                t.include_remotes.is_empty()
+                    && t.exclude_remotes.is_empty()
+                    && t.exclude_paths.is_empty()
+                    && !excludes_paths,
+            ),
         });
     }
     Ok(targets)
 }
 
-fn read_optional(path: &Path) -> Result<Option<String>> {
+pub(crate) fn read_optional(path: &Path) -> Result<Option<String>> {
     match std::fs::read_to_string(path) {
         Ok(text) => Ok(Some(text)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -302,9 +450,7 @@ fn read_optional(path: &Path) -> Result<Option<String>> {
 pub fn load(server_url_override: Option<String>) -> Result<Config> {
     let home = home_dir()?;
     let husk_home = husk_home()?;
-    let claude_dir = std::env::var_os("HUSK_CLAUDE_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".claude"));
+    let claude_dir = claude_dir()?;
     let env = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
     let codex_dir = env("HUSK_CODEX_DIR").map_or_else(
         || crate::locations::codex_home(&home, env("CODEX_HOME").as_deref()),
@@ -320,21 +466,9 @@ pub fn load(server_url_override: Option<String>) -> Result<Config> {
         env("PI_CODING_AGENT_SESSION_DIR").as_deref(),
     );
 
-    let toml_path = husk_home.join("husk.toml");
-    let file: FileConfig = match read_optional(&toml_path)? {
-        Some(text) => {
-            toml::from_str(&text).with_context(|| format!("parsing {}", toml_path.display()))?
-        }
-        None => FileConfig::default(),
-    };
-    let section = file.collector.unwrap_or_default();
+    let section = read_section(&husk_home)?;
 
-    let creds_path = husk_home.join("credentials.json");
-    let creds: Credentials = match read_optional(&creds_path)? {
-        Some(text) => serde_json::from_str(&text)
-            .with_context(|| format!("parsing {}", creds_path.display()))?,
-        None => Credentials::default(),
-    };
+    let creds = read_credentials(&husk_home)?;
 
     let env = EnvOverrides {
         url: std::env::var("HUSK_URL").ok(),
@@ -342,12 +476,7 @@ pub fn load(server_url_override: Option<String>) -> Result<Config> {
     };
     let targets = resolve_targets(&section, &creds, &env, server_url_override, &home)?;
 
-    let relay_listen: std::net::SocketAddr = section
-        .relay_listen
-        .as_deref()
-        .unwrap_or(DEFAULT_RELAY_LISTEN)
-        .parse()
-        .context("[collector] relay_listen must be host:port")?;
+    let relay_listen = relay_listen_of(&section)?;
 
     let host = section.host.clone().unwrap_or_else(system_hostname);
     // The server refuses longer host names; fail here, not on every batch.
@@ -384,13 +513,7 @@ pub fn load(server_url_override: Option<String>) -> Result<Config> {
                 .map(str::to_string)
                 .to_vec()
         }),
-        exclude_paths: section
-            .exclude_paths
-            .clone()
-            .unwrap_or_default()
-            .iter()
-            .map(|p| expand_tilde(p, &home))
-            .collect(),
+        exclude_paths: expand_all(section.exclude_paths.as_deref().unwrap_or_default(), &home),
         max_batch_bytes,
         spool_max_bytes: section.spool_max_bytes.unwrap_or(DEFAULT_SPOOL_MAX_BYTES),
         relay_listen,
@@ -400,6 +523,7 @@ pub fn load(server_url_override: Option<String>) -> Result<Config> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::project::Remotes;
 
     fn section(toml_text: &str) -> CollectorSection {
         let file: FileConfig = toml::from_str(toml_text).unwrap();
@@ -415,6 +539,7 @@ mod tests {
             cwd: Some("/x".into()),
             git_remote: remote.map(str::to_string),
             git_branch: None,
+            remotes: remote.map_or(Remotes::Some(vec![]), |r| Remotes::All(vec![r.to_string()])),
         }
     }
 
@@ -455,7 +580,7 @@ mod tests {
             [[collector.targets]]
             name = "team"
             url = "https://husk.example.com"
-            include_remotes = ["norriq/*"]
+            include_remotes = ["acme/*"]
             exclude_paths = ["~/code/private"]
             "#,
         );
@@ -515,12 +640,12 @@ mod tests {
             url: "https://x".into(),
             api_key: "husk_k".into(),
             exclude_paths: vec![],
-            include_remotes: vec!["norriq/*".into()],
-            exclude_remotes: vec!["norriq/Private*".into()],
+            include_remotes: vec!["acme/*".into()],
+            exclude_remotes: vec!["acme/Private*".into()],
             relay_otlp: false,
         };
-        assert!(t.accepts_project(Some(&project(Some("norriq/Infra/Repo")))));
-        assert!(!t.accepts_project(Some(&project(Some("norriq/PrivateStuff/x")))));
+        assert!(t.accepts_project(Some(&project(Some("acme/Infra/Repo")))));
+        assert!(!t.accepts_project(Some(&project(Some("acme/PrivateStuff/x")))));
         assert!(!t.accepts_project(Some(&project(Some("Saturate/HUSK")))));
         assert!(!t.accepts_project(Some(&project(None))));
         assert!(!t.accepts_project(None));
@@ -530,14 +655,92 @@ mod tests {
             exclude_remotes: vec!["Saturate/private-*".into()],
             ..t
         };
-        assert!(open.accepts_project(None));
+        assert!(!open.accepts_project(None));
+        assert!(!open.accepts_project(Some(&project(None))));
+        let plain_folder = Project {
+            remotes: Remotes::All(vec![]),
+            ..project(None)
+        };
+        assert!(open.accepts_project(Some(&plain_folder)));
         assert!(open.accepts_project(Some(&project(Some("Saturate/HUSK")))));
         assert!(!open.accepts_project(Some(&project(Some("Saturate/private-notes")))));
     }
 
     #[test]
+    fn otel_is_not_relayed_by_default_once_anything_is_excluded() {
+        let relayed = |toml_text: &str| {
+            resolve_targets(
+                &section(toml_text),
+                &creds(r#"{"url":"http://x","apiKey":"husk_a"}"#),
+                &EnvOverrides::default(),
+                None,
+                Path::new("/h"),
+            )
+            .unwrap()[0]
+                .relay_otlp
+        };
+        let listed = "[[collector.targets]]\nname = \"default\"\nurl = \"http://x\"\n";
+        assert!(relayed(""));
+        assert!(relayed(listed));
+        for filter in ["include_remotes", "exclude_remotes", "exclude_paths"] {
+            assert!(
+                !relayed(&format!("{listed}{filter} = [\"a\"]\n")),
+                "{filter}"
+            );
+        }
+        let global = "[collector]\nexclude_paths = [\"/a\"]\n";
+        assert!(!relayed(global));
+        assert!(!relayed(&format!("{global}{listed}")));
+        assert!(relayed(&format!("{global}relay_otlp = true\n")));
+    }
+
+    #[test]
+    fn each_server_keeps_its_own_cursors_under_one_target_name() {
+        let home = tempfile::tempdir().unwrap();
+        let at = |url: &str| Target {
+            name: "default".into(),
+            url: url.into(),
+            api_key: "husk_k".into(),
+            exclude_paths: vec![],
+            include_remotes: vec![],
+            exclude_remotes: vec![],
+            relay_otlp: true,
+        };
+        let (old, new) = (at("http://localhost:3000"), at("https://husk.example.com"));
+        let base = home.path().join("targets/default");
+        assert_eq!(old.dir(home.path()), base);
+        old.claim_dir(home.path()).unwrap();
+        new.claim_dir(home.path()).unwrap();
+        assert_eq!(old.dir(home.path()), base);
+        assert_eq!(at("http://127.0.0.1:3000").dir(home.path()), base);
+        assert_ne!(new.dir(home.path()), base);
+        assert_ne!(new.spool_dir(home.path()), old.spool_dir(home.path()));
+    }
+
+    #[test]
+    fn an_empty_server_file_leaves_the_cursors_where_they_are() {
+        let home = tempfile::tempdir().unwrap();
+        let base = home.path().join("targets/default");
+        std::fs::create_dir_all(&base).unwrap();
+        std::fs::write(base.join(SERVER_FILE), "").unwrap();
+        let target = resolve_targets(
+            &section(""),
+            &creds(r#"{"url":"http://x","apiKey":"husk_a"}"#),
+            &EnvOverrides::default(),
+            None,
+            Path::new("/h"),
+        )
+        .unwrap()
+        .remove(0);
+        assert_eq!(target.dir(home.path()), base);
+        target.claim_dir(home.path()).unwrap();
+        let recorded = std::fs::read_to_string(base.join(SERVER_FILE)).unwrap();
+        assert_eq!(recorded, "http://x");
+    }
+
+    #[test]
     fn globs() {
-        assert!(glob_match("norriq/*", "norriq/a/b"));
+        assert!(glob_match("acme/*", "acme/a/b"));
         assert!(glob_match("*/HUSK", "Saturate/HUSK"));
         assert!(glob_match("a*b*c", "aXbYc"));
         assert!(!glob_match("a*b*c", "aXcYb"));

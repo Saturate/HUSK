@@ -1,9 +1,8 @@
 use std::path::{Path, PathBuf};
 
-use anyhow::Result;
 use serde::Deserialize;
 
-use super::{FileSource, LineHint};
+use super::{Discovered, FileSource, LineHint};
 
 /// Usage samples written by `husk-collector record-usage`.
 pub struct ClaudeUsage {
@@ -40,9 +39,16 @@ impl FileSource for ClaudeUsage {
         &self.husk_home
     }
 
-    fn discover(&self) -> Result<Vec<PathBuf>> {
+    fn carries_cwd(&self) -> bool {
+        false
+    }
+
+    fn discover(&self) -> Discovered {
         let path = self.husk_home.join(crate::usage::FILE);
-        Ok(if path.is_file() { vec![path] } else { vec![] })
+        Discovered {
+            files: if path.is_file() { vec![path] } else { vec![] },
+            ..Discovered::default()
+        }
     }
 
     fn hint(&self, line: &str) -> LineHint {

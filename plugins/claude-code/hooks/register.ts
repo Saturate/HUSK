@@ -25,16 +25,24 @@ function toUsageSample(sessionId: string, cwd: string, e: SessionMeasureInput) {
 	});
 }
 
+function toAbsolutePath(path: string, home: string): string {
+	const expanded = path === "~" || path.startsWith("~/") ? `${home}${path.slice(1)}` : path;
+	if (!expanded.startsWith("/")) throw new Error(`${path} is not an absolute path`);
+	return expanded;
+}
+
 async function runCollector(
 	$: EngineInterface,
 	options: PluginOptions,
 	args: string[],
 	stdin?: string,
 ): Promise<string> {
-	const path =
-		String(options.collector_path ?? "") ||
-		`${(await $.env.get("HOME")) ?? ""}/.husk/bin/husk-collector`;
-	const huskHome = String(options.husk_home ?? "");
+	const collectorPath = String(options.collector_path ?? "") || "~/.husk/bin/husk-collector";
+	const configuredHome = String(options.husk_home ?? "");
+	const usesHome = [collectorPath, configuredHome].some((p) => p.startsWith("~"));
+	const home = usesHome ? ((await $.env.get("HOME")) ?? "") : "";
+	const path = toAbsolutePath(collectorPath, home);
+	const huskHome = configuredHome && toAbsolutePath(configuredHome, home);
 	const { exitCode, stdout, stderr } = await $.process.run([path, ...args], {
 		env: huskHome ? { HUSK_HOME: huskHome } : {},
 		stdin,

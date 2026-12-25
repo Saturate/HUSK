@@ -2,7 +2,8 @@ use std::future::Future;
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
+use tokio::net::TcpListener;
 use tokio::sync::watch;
 
 use crate::collect::{Collector, PassOptions, load_target_state};
@@ -12,6 +13,8 @@ use crate::ship::Shipper;
 use crate::skills;
 use crate::sources;
 
+const FIRST_BIND_RETRY: Duration = Duration::from_secs(1);
+const MAX_BIND_RETRY: Duration = Duration::from_secs(60);
 const SKILL_SCAN_INTERVAL: Duration = Duration::from_secs(300);
 
 pub struct RunOptions {
@@ -29,6 +32,9 @@ pub struct RunOptions {
 /// `shutdown` resolves. Each target runs on its own, so one that is down or
 /// slow never holds back the others; outages are logged and retried.
 pub async fn run(cfg: &Config, opts: RunOptions, shutdown: impl Future<Output = ()>) -> Result<()> {
+    for target in &cfg.targets {
+        target.claim_dir(&cfg.husk_home)?;
+    }
     let relay = Relay::new(RelayConfig {
         targets: cfg
             .targets
@@ -46,12 +52,10 @@ pub async fn run(cfg: &Config, opts: RunOptions, shutdown: impl Future<Output = 
 
     let mut background = match opts.relay_addr {
         Some(addr) => {
-            let listener = tokio::net::TcpListener::bind(addr)
-                .await
-                .with_context(|| format!("binding OTLP relay on {addr}"))?;
-            tracing::info!("OTLP relay listening on http://{addr}");
             let router = relay.router();
             vec![tokio::spawn(async move {
+                let listener = bind_when_free(addr).await;
+                tracing::info!("OTLP relay listening on http://{addr}");
                 if let Err(e) = axum::serve(listener, router).await {
                     tracing::error!("OTLP relay stopped: {e}");
                 }
@@ -86,6 +90,20 @@ pub async fn run(cfg: &Config, opts: RunOptions, shutdown: impl Future<Output = 
         task.abort();
     }
     Ok(())
+}
+
+async fn bind_when_free(addr: SocketAddr) -> TcpListener {
+    let mut wait = FIRST_BIND_RETRY;
+    loop {
+        match TcpListener::bind(addr).await {
+            Ok(listener) => return listener,
+            Err(e) => tracing::error!(
+                "OTLP relay can't listen on {addr} ({e}); session logs still ship, retrying in {wait:?}"
+            ),
+        }
+        tokio::time::sleep(wait).await;
+        wait = (wait * 2).min(MAX_BIND_RETRY);
+    }
 }
 
 async fn sync_skills(cfg: &Config, target: &Target, shipper: &Shipper) {

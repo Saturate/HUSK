@@ -3,6 +3,7 @@ use anyhow::Result;
 use crate::collect::load_target_state;
 use crate::config::{Config, Target};
 use crate::cursor::State;
+use crate::paths::PathFilter;
 use crate::ship::Shipper;
 use crate::sources::{FileSource, is_never_collect};
 
@@ -14,6 +15,7 @@ pub struct SourceStatus {
     pub bytes_shipped: u64,
     pub files_pending: u64,
     pub skipped_lines: u64,
+    pub unreadable_folders: usize,
 }
 
 pub fn source_status(
@@ -21,13 +23,16 @@ pub fn source_status(
     cfg: &Config,
     target: &Target,
     state: &State,
-) -> Result<SourceStatus> {
+) -> SourceStatus {
+    let found = source.discover();
+    let filter = PathFilter::new(cfg.exclude_paths.iter().chain(&target.exclude_paths));
     let mut st = SourceStatus {
         name: source.name(),
+        unreadable_folders: found.unreadable.len(),
         ..Default::default()
     };
-    for path in source.discover()? {
-        if is_never_collect(&path) || cfg.is_excluded(&path) || !target.accepts_path(&path) {
+    for path in found.files {
+        if is_never_collect(&path) || !filter.allows(&path) {
             continue;
         }
         let Ok(meta) = std::fs::metadata(&path) else {
@@ -48,7 +53,7 @@ pub fn source_status(
             st.files_pending += 1;
         }
     }
-    Ok(st)
+    st
 }
 
 fn human(bytes: u64) -> String {
@@ -94,7 +99,7 @@ pub async fn print(cfg: &Config, sources: &[Box<dyn FileSource>]) -> Result<()> 
             "source", "files", "on disk", "read", "pending", "skipped"
         );
         for source in sources {
-            let s = source_status(source.as_ref(), cfg, target, &state)?;
+            let s = source_status(source.as_ref(), cfg, target, &state);
             println!(
                 "{:<12} {:>7} {:>10} {:>10} {:>8} {:>8}",
                 s.name,
@@ -104,6 +109,9 @@ pub async fn print(cfg: &Config, sources: &[Box<dyn FileSource>]) -> Result<()> 
                 s.files_pending,
                 s.skipped_lines
             );
+            if s.unreadable_folders > 0 {
+                println!("{:<12} {} folders can't be read", "", s.unreadable_folders);
+            }
         }
     }
     Ok(())
