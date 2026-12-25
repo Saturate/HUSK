@@ -7,10 +7,17 @@ interface SidebarItemProps {
 	icon: LucideIcon;
 	to: string;
 	label: string;
+	railLabel?: string;
 	disabled?: boolean;
 }
 
-export function SidebarItem({ icon: Icon, to, label, disabled }: SidebarItemProps) {
+export function SidebarItem({
+	icon: Icon,
+	to,
+	label,
+	railLabel = label,
+	disabled,
+}: SidebarItemProps) {
 	const { pathname } = useLocation();
 	const isActive = pathname === to || pathname.startsWith(`${to}/`);
 	const { compact } = useSidebar();
@@ -32,6 +39,7 @@ export function SidebarItem({ icon: Icon, to, label, disabled }: SidebarItemProp
 			<Link
 				to={to}
 				title={label}
+				aria-label={label}
 				aria-current={isActive ? "page" : undefined}
 				className={cn(
 					"flex flex-col items-center gap-0.5 rounded-md px-0.5 py-1.5 transition-colors",
@@ -40,7 +48,7 @@ export function SidebarItem({ icon: Icon, to, label, disabled }: SidebarItemProp
 				)}
 			>
 				<Icon className={cn("h-4 w-4 shrink-0", isActive && "text-sidebar-primary")} />
-				<span className="w-full truncate text-center text-[10px] leading-tight">{label}</span>
+				<span className="w-full truncate text-center text-[10px] leading-tight">{railLabel}</span>
 			</Link>
 		);
 	}

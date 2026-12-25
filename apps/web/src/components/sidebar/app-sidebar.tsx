@@ -97,7 +97,7 @@ export function AppSidebar() {
 
 				<SidebarGroup label="Work">
 					<SidebarItem icon={FolderOpen} to="/projects" label="Projects" />
-					<SidebarItem icon={Blocks} to="/workspaces" label="Workspaces" />
+					<SidebarItem icon={Blocks} to="/workspaces" label="Workspaces" railLabel="Spaces" />
 					<SidebarItem icon={Cpu} to="/models" label="Models" />
 					<SidebarItem icon={DatabaseZap} to="/sources" label="Sources" />
 					<SidebarItem icon={ShieldAlert} to="/secrets" label="Secrets" />
@@ -117,7 +117,12 @@ export function AppSidebar() {
 				{isAdmin && (
 					<SidebarGroup label="Admin">
 						<SidebarItem icon={Users} to="/users" label="Users" />
-						<SidebarItem icon={ServerCog} to="/admin-settings" label="Server settings" />
+						<SidebarItem
+							icon={ServerCog}
+							to="/admin-settings"
+							label="Server settings"
+							railLabel="Server"
+						/>
 					</SidebarGroup>
 				)}
 			</nav>
