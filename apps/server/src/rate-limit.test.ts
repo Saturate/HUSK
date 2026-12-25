@@ -23,6 +23,27 @@ describe("rate limiting", () => {
 		expect(rateLimited.length).toBeGreaterThanOrEqual(1);
 	});
 
+	test("reloading the app does not use up login attempts or log the user out", async () => {
+		const app = createTestApp();
+		await setupAdmin(app);
+		const token = await getToken(app);
+
+		for (let i = 0; i < 30; i++) {
+			const me = await app.request("/api/auth/me", {
+				headers: { Cookie: `husk_session=${token}` },
+			});
+			expect(me.status).toBe(200);
+			expect((await app.request("/api/auth/providers")).status).toBe(200);
+		}
+
+		const login = await app.request("/api/auth/login", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ username: "admin", password: "password123" }),
+		});
+		expect(login.status).toBe(200);
+	});
+
 	test("returns Retry-After header on 429", async () => {
 		const app = createTestApp();
 		await setupAdmin(app);

@@ -100,7 +100,12 @@ app.get("/health", async (c) => {
 });
 
 app.use("/setup/*", rateLimiter({ window: 60, max: 5 }));
-app.use("/api/auth/*", rateLimiter({ window: 60, max: 10 }));
+const credentialLimiter = rateLimiter({ window: 60, max: 10 });
+const sessionCheckLimiter = rateLimiter({ window: 60, max: 120 });
+const SESSION_CHECKS = new Set(["/api/auth/me", "/api/auth/providers"]);
+app.use("/api/auth/*", (c, next) =>
+	SESSION_CHECKS.has(c.req.path) ? sessionCheckLimiter(c, next) : credentialLimiter(c, next),
+);
 app.use("/api/users/*", rateLimiter({ window: 60, max: 20 }));
 app.use("/api/invites/*", rateLimiter({ window: 60, max: 10 }));
 app.use("/ingest/*", rateLimiter({ window: 60, max: 200 }));
