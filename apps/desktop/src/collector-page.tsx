@@ -145,7 +145,7 @@ function ClaudeCodeCard() {
 						)}
 						{plan.data.changes.length === 0 ? (
 							<p className="text-muted-foreground">
-								Claude Code already sends its telemetry and status line to the collector.
+								Claude Code already sends its telemetry to the collector.
 								{backup && ` Previous settings: ${backup}`}
 							</p>
 						) : (

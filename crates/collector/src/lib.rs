@@ -11,7 +11,7 @@ pub mod relay;
 pub mod ship;
 pub mod sources;
 pub mod status;
-pub mod statusline;
+pub mod usage;
 
 /// Parse `YYYY-MM-DD` (UTC midnight) without a date crate.
 pub fn parse_date(s: &str) -> Option<std::time::SystemTime> {

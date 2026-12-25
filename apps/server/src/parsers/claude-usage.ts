@@ -4,10 +4,9 @@ import { isTransientDbError } from "../db-errors.js";
 import { type RateLimitWindow, recordRateLimit } from "../rate-limits.js";
 import type { EventParser } from "./index.js";
 
-const log = getLogger(["husk", "parser", "claude-statusline"]);
+const log = getLogger(["husk", "parser", "claude-usage"]);
 
-/** Lines written by `husk-collector statusline`: `{observed_at, status}`. */
-const usage = z
+const limitWindow = z
 	.looseObject({
 		used_percentage: z.number(),
 		resets_at: z.number().int().nullish(),
@@ -19,21 +18,21 @@ const usage = z
 
 const lineSchema = z.looseObject({
 	observed_at: z.number().int().positive(),
-	status: z.looseObject({
+	usage: z.looseObject({
 		session_id: z.string().optional(),
 		rate_limits: z
-			.looseObject({ five_hour: usage, seven_day: usage, spend_limit: usage })
+			.looseObject({ five_hour: limitWindow, seven_day: limitWindow, spend_limit: limitWindow })
 			.optional(),
 	}),
 });
 
-export const parseClaudeStatusline: EventParser = async (events, { apiKeyId }) => {
+export const parseClaudeUsage: EventParser = async (events, { apiKeyId }) => {
 	for (const event of events) {
 		try {
 			const parsed = lineSchema.safeParse(JSON.parse(event.line));
 			if (!parsed.success) continue;
-			const { observed_at, status } = parsed.data;
-			const limits = status.rate_limits;
+			const { observed_at, usage } = parsed.data;
+			const limits = usage.rate_limits;
 			if (!limits) continue;
 			const windows: [RateLimitWindow, typeof limits.five_hour][] = [
 				["five_hour", limits.five_hour],
@@ -45,7 +44,7 @@ export const parseClaudeStatusline: EventParser = async (events, { apiKeyId }) =
 				recordRateLimit({
 					apiKeyId,
 					agent: "claude-code",
-					sessionId: status.session_id ?? null,
+					sessionId: usage.session_id ?? null,
 					window,
 					usedPercent: w.used_percentage,
 					resetsAt: w.resets_at ?? null,
@@ -56,7 +55,7 @@ export const parseClaudeStatusline: EventParser = async (events, { apiKeyId }) =
 			}
 		} catch (err) {
 			if (isTransientDbError(err)) throw err;
-			log.warn("status line sample at {file}:{offset} skipped: {error}", {
+			log.warn("usage sample at {file}:{offset} skipped: {error}", {
 				file: event.file,
 				offset: event.offset,
 				error: err instanceof Error ? err.message : String(err),

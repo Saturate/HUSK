@@ -269,10 +269,6 @@ export interface SettingsResponse {
 	settings: Record<string, string | null>;
 }
 
-export interface HooksConfigResponse {
-	hooks: Record<string, unknown>;
-}
-
 export interface GraphNode {
 	id: string;
 	summary: string;
@@ -548,12 +544,6 @@ export const api = {
 			method: "PUT",
 			body: JSON.stringify(settings),
 		});
-	},
-
-	// --- Hooks config ---
-
-	getHooksConfig(keyId: string) {
-		return request<HooksConfigResponse>(`/api/keys/${encodeURIComponent(keyId)}/hooks-config`);
 	},
 
 	// --- Graph ---

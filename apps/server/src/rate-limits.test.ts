@@ -25,10 +25,10 @@ async function keyFor(userId: string): Promise<string> {
 	return key;
 }
 
-function statusLine(observedAt: number, fivePct: number) {
+function usageLine(observedAt: number, fivePct: number) {
 	return JSON.stringify({
 		observed_at: observedAt,
-		status: {
+		usage: {
 			session_id: "s1",
 			model: { id: "claude-opus-5-5" },
 			rate_limits: {
@@ -94,22 +94,22 @@ afterEach(() => {
 });
 
 describe("rate limits", () => {
-	test("status line and Codex samples give the latest usage per agent and window", async () => {
+	test("usage mod and Codex samples give the latest usage per agent and window", async () => {
 		const admin = await setupAdmin(testApp);
 		const token = await getToken(testApp);
 		const key = await keyFor(admin.id);
 		const res = await send(key, [
 			{
-				source: "claude-code-statusline",
-				file: "statusline.jsonl",
+				source: "claude-code-usage",
+				file: "claude-usage.jsonl",
 				offset: 0,
-				line: statusLine(1796740000000, 20),
+				line: usageLine(1796740000000, 20),
 			},
 			{
-				source: "claude-code-statusline",
-				file: "statusline.jsonl",
+				source: "claude-code-usage",
+				file: "claude-usage.jsonl",
 				offset: 100,
-				line: statusLine(1796741000000, 35),
+				line: usageLine(1796741000000, 35),
 			},
 			{
 				source: "codex",
@@ -137,13 +137,13 @@ describe("rate limits", () => {
 		const admin = await setupAdmin(testApp);
 		const key = await keyFor(admin.id);
 		const event = {
-			source: "claude-code-statusline",
-			file: "statusline.jsonl",
+			source: "claude-code-usage",
+			file: "claude-usage.jsonl",
 			offset: 0,
-			line: statusLine(1796740000000, 20),
+			line: usageLine(1796740000000, 20),
 		};
 		await send(key, [event]);
-		await send(key, [{ ...event, file: "statusline.jsonl.1" }]);
+		await send(key, [{ ...event, file: "claude-usage.jsonl.1" }]);
 		const { getDb } = await import("./db.js");
 		expect(getDb().query("SELECT * FROM rate_limit_samples").all()).toHaveLength(3);
 	});
@@ -153,10 +153,10 @@ describe("rate limits", () => {
 		const adminToken = await getToken(testApp);
 		await send(await keyFor(admin.id), [
 			{
-				source: "claude-code-statusline",
-				file: "statusline.jsonl",
+				source: "claude-code-usage",
+				file: "claude-usage.jsonl",
 				offset: 0,
-				line: statusLine(1796740000000, 20),
+				line: usageLine(1796740000000, 20),
 			},
 		]);
 		const other = await createRegularUser(testApp, adminToken);

@@ -1,5 +1,4 @@
-//! Point Claude Code's OTel export at the relay and route its status line
-//! through `husk-collector statusline`. Used by the desktop app directly and
+//! Point Claude Code's OTel export at the relay. Used by the desktop app directly and
 //! by the CLI through `husk-collector claude-settings`, so the rules live in
 //! one place.
 
@@ -56,10 +55,6 @@ pub fn settings_path() -> Result<PathBuf> {
     Ok(PathBuf::from(home).join(".claude").join("settings.json"))
 }
 
-pub fn shell_quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "'\\''"))
-}
-
 fn read(path: &Path) -> Result<Value> {
     match fs::read_to_string(path) {
         Ok(text) => {
@@ -77,7 +72,7 @@ fn read(path: &Path) -> Result<Value> {
 
 /// What would change in `current`. Never replaces an OTel endpoint set
 /// elsewhere or raises retention unless `choices` says so.
-pub fn plan(current: Value, collector: &Path, choices: Choices, path: PathBuf) -> Result<Plan> {
+pub fn plan(current: Value, choices: Choices, path: PathBuf) -> Result<Plan> {
     let Value::Object(mut settings) = current else {
         bail!("Claude Code settings must be a JSON object");
     };
@@ -112,36 +107,6 @@ pub fn plan(current: Value, collector: &Path, choices: Choices, path: PathBuf) -
     }
     settings.insert("env".into(), Value::Object(env));
 
-    let ours = format!("{} statusline", shell_quote(&collector.to_string_lossy()));
-    match settings.get_mut("statusLine") {
-        None => {
-            settings.insert(
-                "statusLine".into(),
-                serde_json::json!({ "type": "command", "command": ours }),
-            );
-            changes.push("statusLine: record rate limits via husk-collector".into());
-        }
-        Some(Value::Object(line)) => {
-            let existing = line
-                .get("command")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            if !existing.starts_with(&ours) {
-                let command = if existing.is_empty() {
-                    ours.clone()
-                } else {
-                    format!("{ours} -- sh -c {}", shell_quote(&existing))
-                };
-                line.insert("command".into(), command.into());
-                changes.push(format!(
-                    "statusLine: keep \"{existing}\", recorded via husk-collector"
-                ));
-            }
-        }
-        Some(_) => bail!("settings.statusLine is not an object"),
-    }
-
     let days = settings
         .get("cleanupPeriodDays")
         .and_then(Value::as_i64)
@@ -161,9 +126,9 @@ pub fn plan(current: Value, collector: &Path, choices: Choices, path: PathBuf) -
     })
 }
 
-pub fn plan_for_this_machine(collector: &Path, choices: Choices) -> Result<Plan> {
+pub fn plan_for_this_machine(choices: Choices) -> Result<Plan> {
     let path = settings_path()?;
-    plan(read(&path)?, collector, choices, path)
+    plan(read(&path)?, choices, path)
 }
 
 /// Write the plan's settings, keeping the previous file as a timestamped
@@ -198,49 +163,27 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    const COLLECTOR: &str = "/Users/Me Too/.husk/bin/husk-collector";
-    const QUOTED: &str = "'/Users/Me Too/.husk/bin/husk-collector'";
-
     fn plan_of(current: Value, choices: Choices) -> Plan {
-        plan(
-            current,
-            Path::new(COLLECTOR),
-            choices,
-            PathBuf::from("/x/settings.json"),
-        )
-        .unwrap()
+        plan(current, choices, PathBuf::from("/x/settings.json")).unwrap()
     }
 
     #[test]
-    fn empty_settings_get_otel_to_the_relay_and_a_recording_status_line() {
+    fn empty_settings_get_otel_to_the_relay() {
         let p = plan_of(json!({}), Choices::default());
         assert_eq!(
             p.settings["env"]["OTEL_EXPORTER_OTLP_ENDPOINT"],
             RELAY_ENDPOINT
         );
         assert_eq!(p.settings["env"]["OTEL_LOG_TOOL_DETAILS"], "1");
-        assert_eq!(
-            p.settings["statusLine"]["command"],
-            format!("{QUOTED} statusline")
-        );
         assert_eq!(p.other_endpoint, None);
-        assert_eq!(p.changes.len(), 8);
+        assert_eq!(p.changes.len(), 7);
     }
 
     #[test]
-    fn an_existing_status_line_keeps_running_wrapped() {
-        let p = plan_of(
-            json!({ "statusLine": { "type": "command", "command": "ccbar --compact 'a b'", "refreshInterval": 1 } }),
-            Choices::default(),
-        );
-        assert_eq!(
-            p.settings["statusLine"],
-            json!({
-                "type": "command",
-                "command": format!("{QUOTED} statusline -- sh -c 'ccbar --compact '\\''a b'\\'''"),
-                "refreshInterval": 1
-            })
-        );
+    fn the_status_line_is_left_alone() {
+        let line = json!({ "type": "command", "command": "ccbar", "refreshInterval": 1 });
+        let p = plan_of(json!({ "statusLine": line }), Choices::default());
+        assert_eq!(p.settings["statusLine"], line);
     }
 
     #[test]
@@ -309,13 +252,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("settings.json");
         fs::write(&path, r#"{"model":"opus"}"#).unwrap();
-        let p = plan(
-            read(&path).unwrap(),
-            Path::new(COLLECTOR),
-            Choices::default(),
-            path.clone(),
-        )
-        .unwrap();
+        let p = plan(read(&path).unwrap(), Choices::default(), path.clone()).unwrap();
         let backup = apply(&p).unwrap().unwrap();
         assert_eq!(fs::read_to_string(backup).unwrap(), r#"{"model":"opus"}"#);
         let written: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();

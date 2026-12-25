@@ -387,7 +387,7 @@ export function initDb(path?: string): Database {
 		)
 	`);
 
-	// Subscription usage windows from Claude Code's status line and Codex
+	// Subscription usage windows from the Claude Code mod and Codex
 	// rollouts (rate-limits.ts). dedupe_key makes resent samples a no-op.
 	db.run(`
 		CREATE TABLE IF NOT EXISTS rate_limit_samples (

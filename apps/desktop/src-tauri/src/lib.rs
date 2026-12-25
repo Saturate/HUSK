@@ -238,19 +238,17 @@ struct ClaudeSettingsView {
 /// The Claude Code settings changes for these answers; written when `apply`.
 #[tauri::command]
 async fn claude_settings(
-    state: State<'_, AppState>,
     replace_endpoint: bool,
     keep_transcripts: bool,
     apply: bool,
 ) -> Result<ClaudeSettingsView, String> {
-    let home = state.home.clone();
     blocking(move || {
         use husk_collector::claude_settings as cs;
         let choices = cs::Choices {
             replace_endpoint,
             keep_transcripts,
         };
-        let plan = cs::plan_for_this_machine(&collector::installed_binary(&home), choices)?;
+        let plan = cs::plan_for_this_machine(choices)?;
         let backup = if apply && !plan.changes.is_empty() {
             cs::apply(&plan)?
         } else {

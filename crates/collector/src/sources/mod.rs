@@ -5,7 +5,7 @@ use anyhow::Result;
 pub mod blobs;
 pub mod claude_code;
 pub mod claude_history;
-pub mod claude_statusline;
+pub mod claude_usage;
 pub mod codex;
 pub mod opencode;
 pub mod pi;
@@ -52,7 +52,7 @@ pub fn enabled_sources(cfg: &crate::config::Config) -> Vec<Box<dyn FileSource>> 
         out.push(Box::new(claude_history::ClaudeHistory::new(
             cfg.claude_dir.clone(),
         )));
-        out.push(Box::new(claude_statusline::ClaudeStatusline::new(
+        out.push(Box::new(claude_usage::ClaudeUsage::new(
             cfg.husk_home.clone(),
         )));
     }

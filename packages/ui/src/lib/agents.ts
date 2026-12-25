@@ -12,7 +12,7 @@ export function agentLabel(agentType: string): string {
 const SOURCE_LABELS: Record<string, string> = {
 	"claude-code": "Claude Code transcripts",
 	"claude-code-history": "Claude Code prompt history",
-	"claude-code-statusline": "Claude Code status line",
+	"claude-code-usage": "Claude Code usage limits",
 	"claude-code-tool-results": "Claude Code tool outputs",
 	"claude-code-file-history": "Claude Code file history",
 	"claude-code-sessions": "Claude Code session info",

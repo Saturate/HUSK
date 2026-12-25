@@ -629,42 +629,6 @@ describe("Hook endpoints", () => {
 		});
 	});
 
-	// --- Hooks config ---
-
-	describe("GET /api/keys/:id/hooks-config", () => {
-		test("returns hooks config for owned key", async () => {
-			const token = await getToken(app);
-			const res = await app.request(`/api/keys/${apiKeyId}/hooks-config`, {
-				headers: { Authorization: `Bearer ${token}` },
-			});
-
-			expect(res.status).toBe(200);
-			const body = (await res.json()) as {
-				hooks: Record<string, Array<{ hooks: Array<{ type: string; url: string }> }>>;
-			};
-			expect(body.hooks).toBeDefined();
-			expect(body.hooks.SessionStart).toBeDefined();
-			expect(body.hooks.SessionEnd).toBeDefined();
-			expect(body.hooks.PostToolUse).toBeDefined();
-			expect(body.hooks.UserPromptSubmit).toBeDefined();
-			expect(body.hooks.Stop).toBeDefined();
-
-			// Check the URL structure
-			const sessionStartUrl = body.hooks.SessionStart?.[0]?.hooks?.[0]?.url;
-			expect(sessionStartUrl).toContain("/hooks/session-start");
-		});
-
-		test("returns 404 for non-owned key", async () => {
-			const token = await getToken(app);
-
-			const res = await app.request("/api/keys/nonexistent-id/hooks-config", {
-				headers: { Authorization: `Bearer ${token}` },
-			});
-
-			expect(res.status).toBe(404);
-		});
-	});
-
 	// --- Stats include sessions ---
 
 	describe("GET /api/admin/stats includes sessions", () => {

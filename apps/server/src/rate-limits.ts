@@ -3,7 +3,7 @@ import { getDb } from "./db.js";
 
 /**
  * Subscription usage windows the tools report: Claude Code through its
- * status line, Codex inline in its rollouts. One row per window per sample.
+ * usage mod, Codex inline in its rollouts. One row per window per sample.
  */
 
 export type RateLimitWindow = "five_hour" | "seven_day" | "spend" | `${number}m`;

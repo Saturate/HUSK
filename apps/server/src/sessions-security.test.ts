@@ -569,22 +569,4 @@ describe("Security: Session Capture", () => {
 			expect(listSessions({ userId: user.id })).toHaveLength(0);
 		});
 	});
-
-	// --- Hooks config ---
-
-	describe("Hooks config security", () => {
-		test("hooks config does not leak raw API key", async () => {
-			const token = await getToken(app);
-			const key = await createApiKey(app);
-
-			const res = await app.request(`/api/keys/${key.id}/hooks-config`, {
-				headers: { Authorization: `Bearer ${token}` },
-			});
-
-			const body = await res.text();
-			// Should use $HUSK_API_KEY variable, not the actual key
-			expect(body).toContain("$HUSK_API_KEY");
-			expect(body).not.toContain(key.key);
-		});
-	});
 });

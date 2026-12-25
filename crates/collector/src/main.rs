@@ -45,14 +45,10 @@ enum Command {
     },
     /// Show configuration, server reachability and per-source progress
     Status,
-    /// Claude Code status line hook: records the status JSON for the
-    /// daemon, then runs COMMAND (your own status line) with the same input
-    Statusline {
-        #[arg(last = true)]
-        command: Vec<String>,
-    },
+    /// Record a Claude Code usage sample (JSON on stdin) for the daemon to ship
+    RecordUsage,
     /// Show (as JSON) or apply the changes that point Claude Code's OTel
-    /// export and status line at this collector
+    /// export at this collector
     ClaudeSettings {
         /// Write the changes (the previous settings.json is backed up)
         #[arg(long)]
@@ -68,9 +64,9 @@ enum Command {
 
 fn main() -> Result<std::process::ExitCode> {
     let cli = Cli::parse();
-    // Runs every second inside Claude Code: no config, no runtime, no network.
-    if let Command::Statusline { command } = &cli.command {
-        return Ok(statusline(command));
+    if matches!(cli.command, Command::RecordUsage) {
+        record_usage()?;
+        return Ok(std::process::ExitCode::SUCCESS);
     }
     if let Command::ClaudeSettings {
         apply,
@@ -93,10 +89,7 @@ fn main() -> Result<std::process::ExitCode> {
 
 fn claude_settings(apply: bool, choices: husk_collector::claude_settings::Choices) -> Result<()> {
     use husk_collector::claude_settings as cs;
-    let exe = std::env::current_exe()
-        .and_then(|p| p.canonicalize())
-        .context("locating husk-collector")?;
-    let plan = cs::plan_for_this_machine(&exe, choices)?;
+    let plan = cs::plan_for_this_machine(choices)?;
     let backup = if apply && !plan.changes.is_empty() {
         cs::apply(&plan)?
     } else {
@@ -109,20 +102,11 @@ fn claude_settings(apply: bool, choices: husk_collector::claude_settings::Choice
     Ok(())
 }
 
-fn statusline(command: &[String]) -> std::process::ExitCode {
-    use std::io::Read;
-    let mut input = String::new();
-    let _ = std::io::stdin().read_to_string(&mut input);
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()
-        .and_then(|d| u64::try_from(d.as_millis()).ok())
-        .unwrap_or(0);
-    // Recording is best effort: a broken status line is worse than a missed sample.
-    if let Some(home) = husk_collector::statusline::husk_home() {
-        let _ = husk_collector::statusline::record(&home, &input, now_ms);
-    }
-    husk_collector::statusline::passthrough(command, &input)
+fn record_usage() -> Result<()> {
+    let input = std::io::read_to_string(std::io::stdin()).context("reading stdin")?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
+    let home = config::husk_home()?;
+    husk_collector::usage::record(&home, &input, u64::try_from(now.as_millis())?)
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -185,7 +169,7 @@ async fn run(cli: Cli) -> Result<()> {
             daemon::run(&cfg, opts, shutdown_signal()).await?;
         }
         Command::Status => status::print(&cfg, &srcs).await?,
-        Command::Statusline { .. } | Command::ClaudeSettings { .. } => {
+        Command::RecordUsage | Command::ClaudeSettings { .. } => {
             unreachable!("handled before the runtime starts")
         }
     }

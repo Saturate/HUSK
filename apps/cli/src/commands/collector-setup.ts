@@ -29,7 +29,7 @@ export async function setupCollector(tag?: string): Promise<boolean> {
 }
 
 /**
- * Point Claude Code's OTel export and status line at the collector. The
+ * Point Claude Code's OTel export at the collector. The
  * collector computes the changes (`husk-collector claude-settings`); this
  * asks the questions, shows the list and applies it after a yes.
  */

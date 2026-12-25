@@ -177,6 +177,13 @@ fn home_dir() -> Result<PathBuf> {
         .context("HOME is not set")
 }
 
+pub fn husk_home() -> Result<PathBuf> {
+    match std::env::var_os("HUSK_HOME") {
+        Some(dir) => Ok(PathBuf::from(dir)),
+        None => Ok(home_dir()?.join(".husk")),
+    }
+}
+
 fn expand_tilde(raw: &str, home: &Path) -> PathBuf {
     match raw.strip_prefix("~/") {
         Some(rest) => home.join(rest),
@@ -294,9 +301,7 @@ fn read_optional(path: &Path) -> Result<Option<String>> {
 /// `~/.husk/husk.toml` `[collector]`, then `~/.husk/credentials.json`.
 pub fn load(server_url_override: Option<String>) -> Result<Config> {
     let home = home_dir()?;
-    let husk_home = std::env::var_os("HUSK_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".husk"));
+    let husk_home = husk_home()?;
     let claude_dir = std::env::var_os("HUSK_CLAUDE_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".claude"));

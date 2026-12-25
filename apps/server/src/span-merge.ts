@@ -1,6 +1,6 @@
 import type { CreateSpanParams, SpanRow } from "./telemetry.js";
 
-export const SPAN_SOURCES = ["otel", "transcript", "statusline", "api"] as const;
+export const SPAN_SOURCES = ["otel", "transcript", "api"] as const;
 export type SpanSource = (typeof SPAN_SOURCES)[number];
 
 export interface UpsertSpanParams extends CreateSpanParams {

@@ -1,12 +1,21 @@
 {
 	"name": "husk",
-	"description": "HUSK - captures and retrieves context across coding sessions",
 	"version": "0.1.0",
-	"author": {
-		"name": "Saturate",
-		"url": "https://github.com/Saturate/HUSK"
-	},
-	"repository": "https://github.com/Saturate/HUSK",
+	"description": "Records usage limits in HUSK",
+	"author": { "name": "Allan Kimmer Jensen" },
 	"license": "MIT",
-	"keywords": ["memory", "context", "mcp", "rag"]
+	"userConfig": {
+		"collector_path": {
+			"type": "string",
+			"title": "Collector path",
+			"description": "Path to husk-collector. Empty means ~/.husk/bin/husk-collector",
+			"default": ""
+		},
+		"husk_home": {
+			"type": "string",
+			"title": "HUSK home",
+			"description": "Folder the running collector uses. Empty means ~/.husk",
+			"default": ""
+		}
+	}
 }

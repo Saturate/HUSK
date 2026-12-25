@@ -1,12 +1,8 @@
-import { type ApiKey, api } from "@husk/ui/api";
 import { DesignSwitch } from "@husk/ui/components/design-switch";
-import { Button } from "@husk/ui/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@husk/ui/components/ui/card";
 import { cn } from "@husk/ui/lib/utils";
 import { useTheme } from "@husk/ui/theme-context";
-import { useQuery } from "@tanstack/react-query";
-import { Check, ClipboardCopy } from "lucide-react";
-import { useState } from "react";
+import { Check } from "lucide-react";
 
 export function SettingsPage() {
 	const { theme: current, setTheme, themes } = useTheme();
@@ -23,8 +19,6 @@ export function SettingsPage() {
 				</p>
 				<DesignSwitch />
 			</section>
-
-			<HooksConfigSection />
 
 			<section className="mt-8">
 				<h3 className="mb-4 text-lg font-medium">Theme</h3>
@@ -119,70 +113,5 @@ export function SettingsPage() {
 				</div>
 			</section>
 		</>
-	);
-}
-
-function HooksConfigSection() {
-	const [copiedKeyId, setCopiedKeyId] = useState<string | null>(null);
-
-	const keysQuery = useQuery({
-		queryKey: ["keys"],
-		queryFn: () => api.listKeys(),
-	});
-
-	const activeKeys = (keysQuery.data ?? []).filter((k) => k.is_active);
-
-	async function copyHooksConfig(key: ApiKey) {
-		try {
-			const config = await api.getHooksConfig(key.id);
-			await navigator.clipboard.writeText(JSON.stringify(config, null, 2));
-			setCopiedKeyId(key.id);
-			setTimeout(() => setCopiedKeyId(null), 2000);
-		} catch {
-			// clipboard may not be available
-		}
-	}
-
-	return (
-		<section className="mt-8">
-			<h3 className="mb-4 text-lg font-medium">Hooks Configuration</h3>
-			<p className="mb-4 text-sm text-muted-foreground">
-				Copy the hooks config for an API key and paste it into your{" "}
-				<code className="rounded bg-muted px-1 py-0.5 text-xs">.claude/settings.json</code>. Set the{" "}
-				<code className="rounded bg-muted px-1 py-0.5 text-xs">HUSK_API_KEY</code> environment
-				variable to your raw API key.
-			</p>
-			{keysQuery.isLoading ? (
-				<p className="text-sm text-muted-foreground">Loading keys...</p>
-			) : activeKeys.length === 0 ? (
-				<p className="text-sm text-muted-foreground">
-					No active API keys. Create one on the API Keys page first.
-				</p>
-			) : (
-				<div className="space-y-2">
-					{activeKeys.map((k) => (
-						<Card key={k.id}>
-							<CardContent className="flex items-center justify-between py-3">
-								<div>
-									<span className="font-medium">{k.label}</span>
-									<span className="ml-2 text-sm text-muted-foreground">({k.key_prefix}...)</span>
-								</div>
-								<Button size="sm" variant="outline" onClick={() => copyHooksConfig(k)}>
-									{copiedKeyId === k.id ? (
-										<>
-											<Check className="mr-1 h-3 w-3" /> Copied
-										</>
-									) : (
-										<>
-											<ClipboardCopy className="mr-1 h-3 w-3" /> Copy hooks config
-										</>
-									)}
-								</Button>
-							</CardContent>
-						</Card>
-					))}
-				</div>
-			)}
-		</section>
 	);
 }

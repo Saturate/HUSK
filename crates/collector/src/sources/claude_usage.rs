@@ -5,12 +5,12 @@ use serde::Deserialize;
 
 use super::{FileSource, LineHint};
 
-/// Status line samples written by `husk-collector statusline`.
-pub struct ClaudeStatusline {
+/// Usage samples written by `husk-collector record-usage`.
+pub struct ClaudeUsage {
     husk_home: PathBuf,
 }
 
-impl ClaudeStatusline {
+impl ClaudeUsage {
     pub fn new(husk_home: PathBuf) -> Self {
         Self { husk_home }
     }
@@ -18,11 +18,11 @@ impl ClaudeStatusline {
 
 #[derive(Deserialize)]
 struct Line {
-    status: Status,
+    usage: Usage,
 }
 
 #[derive(Deserialize)]
-struct Status {
+struct Usage {
     workspace: Option<Workspace>,
 }
 
@@ -31,9 +31,9 @@ struct Workspace {
     current_dir: Option<String>,
 }
 
-impl FileSource for ClaudeStatusline {
+impl FileSource for ClaudeUsage {
     fn name(&self) -> &'static str {
-        "claude-code-statusline"
+        "claude-code-usage"
     }
 
     fn root(&self) -> &Path {
@@ -41,7 +41,7 @@ impl FileSource for ClaudeStatusline {
     }
 
     fn discover(&self) -> Result<Vec<PathBuf>> {
-        let path = self.husk_home.join(crate::statusline::FILE);
+        let path = self.husk_home.join(crate::usage::FILE);
         Ok(if path.is_file() { vec![path] } else { vec![] })
     }
 
@@ -49,7 +49,7 @@ impl FileSource for ClaudeStatusline {
         LineHint {
             cwd: serde_json::from_str::<Line>(line)
                 .ok()
-                .and_then(|l| l.status.workspace)
+                .and_then(|l| l.usage.workspace)
                 .and_then(|w| w.current_dir),
             ..LineHint::default()
         }

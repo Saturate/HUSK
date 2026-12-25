@@ -29,7 +29,7 @@ const WINDOW_ORDER = ["five_hour", "seven_day", "spend"];
 
 const SETUP_HINT: Record<string, string> = {
 	"claude-code":
-		"Claude Code reports limits through its status line. Run `husk-collector claude-settings --apply` to record them.",
+		"The HUSK plugin for Claude Code records limits. Install it and they appear after the next reply.",
 	codex: "Codex writes limits into its session logs; they appear after the next Codex session.",
 };
 
