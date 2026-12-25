@@ -75,6 +75,11 @@ const toolOutput = z.looseObject({
 });
 
 const MAX_SUMMARY = 2000;
+const TASK_TAG = /^\s*<task>\s*/;
+
+function isInjectedBlock(text: string): boolean {
+	return isHarnessText(text) || (text.trimStart().startsWith("<") && !TASK_TAG.test(text));
+}
 
 function summarizeArguments(raw: string | undefined): string | null {
 	if (!raw) return null;
@@ -275,7 +280,7 @@ export const parseCodex: EventParser = async (events, { provider, apiKeyId }) =>
 					.flatMap((c) => (c.type === "input_text" && c.text ? [c.text] : []))
 					.join("\n");
 				// Codex injects environment and instruction blocks as user messages.
-				if (!text || text.trimStart().startsWith("<") || isHarnessText(text)) continue;
+				if (!text || isInjectedBlock(text)) continue;
 				await upsert({
 					traceId,
 					spanId: deterministicSpanId(traceId, "prompt", msg.data.id ?? `${event.offset}`),
@@ -286,7 +291,7 @@ export const parseCodex: EventParser = async (events, { provider, apiKeyId }) =>
 					inputSummary: text.slice(0, MAX_SUMMARY),
 					attributes: { prompt_length: text.length },
 				});
-				const title = titleFromPrompt(text);
+				const title = titleFromPrompt(text.replace(TASK_TAG, ""));
 				if (title) await provider.setTraceTitle(traceId, title, "prompt");
 			}
 		} catch (err) {

@@ -139,6 +139,27 @@ function send(lines = rollout, file = FILE, firstIndex = 0) {
 }
 
 describe("Codex rollout parser", () => {
+	test("a prompt the Codex plugin wraps in <task> is kept and titles the session", async () => {
+		const prompt = "<task>\nFind why the build fails.\nRead-only.\n</task>";
+		await send([
+			line(1, "response_item", {
+				type: "message",
+				role: "user",
+				content: [{ type: "input_text", text: "<environment_context>cwd</environment_context>" }],
+			}),
+			line(2, "response_item", {
+				type: "message",
+				role: "user",
+				id: "msg_task",
+				content: [{ type: "input_text", text: prompt }],
+			}),
+		]);
+
+		const prompts = await telemetry.getSpansForTrace(traceId, "prompt");
+		expect(prompts.map((p) => p.input_summary)).toEqual([prompt]);
+		expect((await telemetry.getTrace(traceId))?.title).toBe("Find why the build fails.");
+	});
+
 	test("each tool call nests under the response that made it, across batches", async () => {
 		const split = rollout.findIndex(
 			(l) => typeof l !== "string" && JSON.stringify(l).includes('"response_id":"resp_2"'),
