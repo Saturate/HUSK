@@ -1,10 +1,11 @@
-import type { SessionRow } from "@husk/contracts";
+import type { SessionDetail } from "@husk/contracts";
 import { ChevronLeft } from "lucide-react";
 import { Link } from "react-router";
 import { agentLabel } from "../../lib/agents";
 import { formatCost, formatTokens } from "../../lib/format";
 import { formatElapsed, isWorking, sessionDurationMs } from "../../lib/sessions";
 import { AGENT_ORDER, STATUS, seriesColors, useColorMode } from "../../lib/viz/palette";
+import { CodexRuns, StartedBy } from "./delegation";
 
 function Stat({ label, value, tone }: { label: string; value: string; tone?: string }) {
 	return (
@@ -17,13 +18,8 @@ function Stat({ label, value, tone }: { label: string; value: string; tone?: str
 	);
 }
 
-export function SessionHeader({
-	session,
-	notificationCount,
-}: {
-	session: SessionRow;
-	notificationCount: number;
-}) {
+export function SessionHeader({ detail }: { detail: SessionDetail }) {
+	const { session, notification_count: notificationCount } = detail;
 	const mode = useColorMode();
 	const color = seriesColors([...AGENT_ORDER], mode)[session.agent_type ?? ""] ?? "#8a8a86";
 	const state = isWorking(session) ? "Working" : session.status === "active" ? "Open" : "Ended";
@@ -59,6 +55,7 @@ export function SessionHeader({
 					{state}
 				</span>
 				{notificationCount > 0 && <span>{notificationCount} startup notices hidden</span>}
+				{detail.started_by && <StartedBy origin={detail.started_by} />}
 			</div>
 			<div className="mt-3 flex flex-wrap gap-x-7 gap-y-2 rounded-lg border bg-card px-4 py-2.5">
 				<Stat label="Cost" value={formatCost(session.total_cost_usd)} />
@@ -84,6 +81,7 @@ export function SessionHeader({
 					value={`${session.subagent_count}${session.compaction_count > 0 ? ` · ${session.compaction_count} compact` : ""}`}
 				/>
 			</div>
+			<CodexRuns runs={detail.codex_runs} />
 		</header>
 	);
 }

@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { app } from "../app.js";
-import { createApiKey, createUser } from "../db.js";
+import { createApiKey, createUser, getDb } from "../db.js";
 import { deterministicSpanId, traceIdForSession } from "../span-ids.js";
 import { SqliteTelemetryProvider } from "../telemetry-sqlite.js";
 import { setTelemetryProvider } from "../telemetry.js";
@@ -151,6 +151,19 @@ describe("Codex rollout parser", () => {
 			spans.find((s) => s.span_id === deterministicSpanId(traceId, "tool", callId))?.parent_span_id;
 		expect(parentOf("call_1")).toBe(deterministicSpanId(traceId, "turn", "resp_1"));
 		expect(parentOf("call_2")).toBe(deterministicSpanId(traceId, "turn", "resp_2"));
+	});
+
+	test("scripted runs are recorded, but not subagents that repeat their parent's header", async () => {
+		const meta = (id: string, source: unknown) =>
+			line(0, "session_meta", { id, originator: "codex_exec", source });
+		const child = "01a232e1-0000-73d1-bc22-cef8857c70fc";
+		await send([meta(SESSION, "exec")]);
+		await send(
+			[meta(child, { subagent: { other: "review" } }), meta(SESSION, "exec")],
+			`sessions/2026/12/01/rollout-2026-12-01T19-40-00-${child}.jsonl`,
+		);
+		const runs = getDb().query<{ trace_id: string }, []>("SELECT trace_id FROM codex_runs").all();
+		expect(runs).toEqual([{ trace_id: traceId }]);
 	});
 
 	test("the model comes from the usage record when its turn_context came in an earlier batch", async () => {

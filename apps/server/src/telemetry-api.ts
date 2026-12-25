@@ -9,6 +9,7 @@ import {
 import { getLogger } from "@logtape/logtape";
 import { type Context, Hono } from "hono";
 import { keyWithScope, requireRole, sessionOrAppKey } from "./auth.js";
+import { delegatedRuns, sessionOrigin } from "./codex-runs.js";
 import { isUniqueViolation } from "./db-errors.js";
 import { userKeyIds } from "./db.js";
 import type { AppEnv } from "./env.js";
@@ -572,6 +573,8 @@ queryApi.get("/sessions/:traceId/events", async (c) => {
 		session: { ...trace, ...stats },
 		events,
 		notification_count: notificationCount,
+		started_by: await sessionOrigin(provider, trace.trace_id),
+		codex_runs: await delegatedRuns(provider, trace.trace_id),
 	};
 	return c.json(detail);
 });

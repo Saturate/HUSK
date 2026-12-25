@@ -1,5 +1,6 @@
 import { getLogger } from "@logtape/logtape";
 import { z } from "zod";
+import { launchesCodex, recordCodexLaunch } from "../codex-runs.js";
 import { calculateCost } from "../cost.js";
 import { isTransientDbError } from "../db-errors.js";
 import { deterministicSpanId, traceIdForSession } from "../span-ids.js";
@@ -68,6 +69,8 @@ const lineSchema = z.looseObject({
 });
 
 type Line = z.infer<typeof lineSchema>;
+
+const bashInput = z.looseObject({ command: z.string() });
 
 const MAX_SUMMARY = 2000;
 function summarizeToolInput(input: unknown): string | null {
@@ -255,6 +258,15 @@ export const parseClaudeCode: EventParser = async (events, { provider, apiKeyId 
 						inputSummary: summarizeToolInput(tool.data.input),
 						attributes: { tool_use_id: tool.data.id },
 					});
+					const command = tool.data.name === "Bash" ? bashInput.safeParse(tool.data.input) : null;
+					if (command?.success && launchesCodex(command.data.command)) {
+						recordCodexLaunch({
+							apiKeyId,
+							traceId,
+							spanId: deterministicSpanId(traceId, "tool", tool.data.id),
+							startedAt: ts,
+						});
+					}
 				}
 				continue;
 			}

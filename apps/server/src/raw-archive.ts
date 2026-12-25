@@ -4,7 +4,7 @@ import { getDb } from "./db.js";
 
 /**
  * Append-only archive of every raw event the collectors send, so parsers can
- * be added or fixed later and re-run over history (`husk reparse`).
+ * be added or fixed later and re-run over history (`bun run src/reparse.ts <source>`).
  *
  * Layout: <raw dir>/<user>/<source>/<stream hash>.jsonl.zst. Each accepted
  * batch is appended as one length-prefixed zstd frame, so a frame torn by a

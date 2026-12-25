@@ -72,11 +72,34 @@ export const sessionEventSchema = z.object({
 });
 export type SessionEvent = z.infer<typeof sessionEventSchema>;
 
+/** The session whose command started this one. */
+export const sessionOriginSchema = z.object({
+	trace_id: z.string(),
+	span_id: z.string(),
+	title: z.string().nullable(),
+});
+export type SessionOrigin = z.infer<typeof sessionOriginSchema>;
+
+/** A Codex session started by a command in this one; `span_id` is that command. */
+export const delegatedRunSchema = traceRowSchema
+	.pick({
+		trace_id: true,
+		title: true,
+		model: true,
+		started_at: true,
+		total_turns: true,
+		total_tool_calls: true,
+	})
+	.extend({ span_id: z.string() });
+export type DelegatedRun = z.infer<typeof delegatedRunSchema>;
+
 /** GET /telemetry/sessions/:traceId/events (startup notifications are counted, not listed). */
 export const sessionDetailSchema = z.object({
 	session: sessionRowSchema,
 	events: z.array(sessionEventSchema),
 	notification_count: z.number(),
+	started_by: sessionOriginSchema.nullable(),
+	codex_runs: z.array(delegatedRunSchema),
 });
 export type SessionDetail = z.infer<typeof sessionDetailSchema>;
 

@@ -387,6 +387,25 @@ export function initDb(path?: string): Database {
 		)
 	`);
 
+	// Codex runs started from Claude Code commands (codex-runs.ts).
+	db.run(`
+		CREATE TABLE IF NOT EXISTS codex_launches (
+			trace_id TEXT NOT NULL,
+			span_id TEXT NOT NULL,
+			api_key_id TEXT NOT NULL,
+			started_at TEXT NOT NULL,
+			PRIMARY KEY (trace_id, span_id)
+		)
+	`);
+	db.run("CREATE INDEX IF NOT EXISTS idx_codex_launches_time ON codex_launches(started_at)");
+	db.run(`
+		CREATE TABLE IF NOT EXISTS codex_runs (
+			trace_id TEXT PRIMARY KEY,
+			api_key_id TEXT NOT NULL,
+			started_at TEXT NOT NULL
+		)
+	`);
+
 	db.run(`
 		CREATE TABLE IF NOT EXISTS skill_inventories (
 			user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

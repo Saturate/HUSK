@@ -1,5 +1,6 @@
 import { getLogger } from "@logtape/logtape";
 import { z } from "zod";
+import { recordCodexRun } from "../codex-runs.js";
 import { isTransientDbError } from "../db-errors.js";
 import { recordRateLimit, windowForMinutes } from "../rate-limits.js";
 import { deterministicSpanId, traceIdForSession } from "../span-ids.js";
@@ -27,6 +28,10 @@ const lineSchema = z.looseObject({
 	payload: z.looseObject({}).optional(),
 });
 
+const scriptedSession = z.union([
+	z.looseObject({ id: z.string(), originator: z.literal("Claude Code"), source: z.string() }),
+	z.looseObject({ id: z.string(), originator: z.literal("codex_exec"), source: z.literal("exec") }),
+]);
 const turnContext = z.looseObject({ model: z.string().optional() });
 const limitWindow = z
 	.looseObject({
@@ -135,6 +140,15 @@ export const parseCodex: EventParser = async (events, { provider, apiKeyId }) =>
 				continue;
 			}
 			touched.add(traceId);
+
+			if (line.type === "session_meta") {
+				// A subagent's file repeats its parent's session_meta after its own.
+				const scripted = scriptedSession.safeParse(payload);
+				if (scripted.data?.id.toLowerCase() === sessionId) {
+					recordCodexRun({ apiKeyId, traceId, startedAt: ts });
+				}
+				continue;
+			}
 
 			if (line.type === "event_msg") {
 				const tc = tokenCount.safeParse(payload);

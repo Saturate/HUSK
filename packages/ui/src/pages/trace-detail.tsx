@@ -127,7 +127,7 @@ function DetailBody({ traceId }: { traceId: string }) {
 
 	return (
 		<>
-			<SessionHeader session={detail.session} notificationCount={detail.notification_count} />
+			<SessionHeader detail={detail} />
 			<div role="tablist" aria-label="Session view" className="mb-4 flex gap-1 border-b">
 				{views.map((v) => (
 					<button

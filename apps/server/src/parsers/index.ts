@@ -25,7 +25,7 @@ export function registerParser(source: string, parser: EventParser): void {
 	parsers.set(source, parser);
 }
 
-/** Sources without a parser are archived only; `husk reparse` can pick them up later. */
+/** Sources without a parser are archived only; `reparse.ts` can pick them up later. */
 export async function parseEvents(events: RawEvent[], ctx: ParseContext): Promise<ParseResult> {
 	const bySource = new Map<string, RawEvent[]>();
 	for (const e of events) {
