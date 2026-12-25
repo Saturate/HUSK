@@ -4,6 +4,7 @@ import {
 	type SessionDetail,
 	type SessionRow,
 	breakdownDimensionSchema,
+	skillInventorySchema,
 } from "@husk/contracts";
 import { getLogger } from "@logtape/logtape";
 import { type Context, Hono } from "hono";
@@ -17,6 +18,7 @@ import { deriveLiveState } from "./live-state.js";
 import { latestRateLimits, rateLimitHistory } from "./rate-limits.js";
 import { getCachedFindings, scanLogFiles, scanRecentTraces, scanTrace } from "./secret-scanner.js";
 import { recentSessionContext } from "./session-context.js";
+import { saveSkillInventory, skillReports } from "./skills.js";
 import { listSources } from "./sources-summary.js";
 import { traceIdForSession } from "./span-ids.js";
 import { type TelemetryProvider, getTelemetryProviderOrNull } from "./telemetry.js";
@@ -254,6 +256,13 @@ ingestApi.post("/spans/:spanId/end", async (c) => {
 	return c.json({ ok: true });
 });
 
+ingestApi.post("/skills", async (c) => {
+	const body = skillInventorySchema.safeParse(await c.req.json().catch(() => null));
+	if (!body.success) return c.json({ error: "Invalid skill inventory" }, 400);
+	saveSkillInventory(c.get("apiKey").user_id, body.data.host, body.data.skills);
+	return c.json({ stored: body.data.skills.length });
+});
+
 telemetryApi.get("/session-context", keyWithScope("memory"), async (c) => {
 	const provider = getTelemetryProviderOrNull();
 	if (!provider) return c.json({ error: "Telemetry not configured" }, 503);
@@ -326,6 +335,21 @@ queryApi.get("/rate-limits/history", (c) => {
 	const window = c.req.query("window");
 	if (!agent || !window) return c.json({ error: "agent and window are required" }, 400);
 	return c.json(rateLimitHistory(c.get("userId"), agent, window, c.req.query("from")));
+});
+
+queryApi.get("/skills", async (c) => {
+	const provider = getTelemetryProviderOrNull();
+	if (!provider) return c.json({ error: "Telemetry not configured" }, 503);
+	const days = Number(c.req.query("days") ?? 90);
+	if (!Number.isInteger(days) || days < 1 || days > 3650) {
+		return c.json({ error: "days must be between 1 and 3650" }, 400);
+	}
+	const userId = c.get("userId");
+	const calls = await provider.skillCalls({
+		apiKeyIds: userKeyIds(userId),
+		from: new Date(Date.now() - days * 86_400_000).toISOString(),
+	});
+	return c.json(skillReports(userId, calls, days));
 });
 
 // Admins may ask for every user's sources; anyone else always gets their own.

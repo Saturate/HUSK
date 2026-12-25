@@ -11,6 +11,7 @@ import {
 	FolderOpen,
 	Gauge,
 	GitGraph,
+	GraduationCap,
 	KeyRound,
 	LayoutDashboard,
 	LogOut,
@@ -99,6 +100,7 @@ export function AppSidebar() {
 					<SidebarItem icon={FolderOpen} to="/projects" label="Projects" />
 					<SidebarItem icon={Blocks} to="/workspaces" label="Workspaces" railLabel="Spaces" />
 					<SidebarItem icon={Cpu} to="/models" label="Models" />
+					<SidebarItem icon={GraduationCap} to="/skills" label="Skills" />
 					<SidebarItem icon={DatabaseZap} to="/sources" label="Sources" />
 					<SidebarItem icon={ShieldAlert} to="/secrets" label="Secrets" />
 				</SidebarGroup>

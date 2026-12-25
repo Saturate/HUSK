@@ -10,6 +10,7 @@ pub mod project;
 pub mod relay;
 pub mod session_context;
 pub mod ship;
+pub mod skills;
 pub mod sources;
 pub mod status;
 pub mod usage;

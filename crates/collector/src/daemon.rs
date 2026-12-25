@@ -9,7 +9,10 @@ use crate::collect::{Collector, PassOptions, load_target_state};
 use crate::config::{Config, Target};
 use crate::relay::{Relay, RelayConfig, RelayTarget};
 use crate::ship::Shipper;
+use crate::skills;
 use crate::sources;
+
+const SKILL_SCAN_INTERVAL: Duration = Duration::from_secs(300);
 
 pub struct RunOptions {
     /// How often to rescan session logs. Stat-ing a few thousand files takes
@@ -85,6 +88,26 @@ pub async fn run(cfg: &Config, opts: RunOptions, shutdown: impl Future<Output = 
     Ok(())
 }
 
+async fn sync_skills(cfg: &Config, target: &Target, shipper: &Shipper) {
+    let mut ticker = tokio::time::interval(SKILL_SCAN_INTERVAL);
+    let mut sent = None;
+    loop {
+        ticker.tick().await;
+        let result = match skills::installed(cfg, target) {
+            Ok(found) if sent.as_ref() == Some(&found) => continue,
+            Ok(found) => shipper.send_skills(&found).await.map(|()| found),
+            Err(e) => Err(e),
+        };
+        match result {
+            Ok(found) => {
+                tracing::info!("{}: sent {} skills", target.name, found.len());
+                sent = Some(found);
+            }
+            Err(e) => tracing::warn!("{}: skills not sent, will retry: {e:#}", target.name),
+        }
+    }
+}
+
 async fn run_target(
     cfg: &Config,
     target: &Target,
@@ -93,6 +116,8 @@ async fn run_target(
     mut stop: watch::Receiver<bool>,
 ) -> Result<()> {
     let shipper = Shipper::new(&target.url, &target.api_key, &cfg.host)?;
+    let sync_skills = sync_skills(cfg, target, &shipper);
+    tokio::pin!(sync_skills);
     let srcs = sources::enabled_sources(cfg);
     let mut collector = Collector::new(cfg, target, &shipper);
     let mut state = load_target_state(cfg, target)?;
@@ -106,6 +131,7 @@ async fn run_target(
     loop {
         tokio::select! {
             _ = stop.changed() => break,
+            () = &mut sync_skills => {}
             _ = ticker.tick() => {}
         }
         // A pass can sit in retry backoff for a minute while the server is

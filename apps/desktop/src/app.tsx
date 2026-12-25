@@ -4,12 +4,22 @@ import { pageWidth } from "@husk/ui/lib/layout";
 import { cn } from "@husk/ui/lib/utils";
 import { DashboardPage } from "@husk/ui/pages/dashboard";
 import { NowPage } from "@husk/ui/pages/now";
+import { SkillsPage } from "@husk/ui/pages/skills";
 import { SourcesPage } from "@husk/ui/pages/sources";
 import { TraceDetailPage } from "@husk/ui/pages/trace-detail";
 import { TracingPage } from "@husk/ui/pages/tracing";
 import { UsagePage } from "@husk/ui/pages/usage";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
-import { Activity, DatabaseZap, Gauge, LayoutDashboard, LogOut, Radar, Radio } from "lucide-react";
+import {
+	Activity,
+	DatabaseZap,
+	Gauge,
+	GraduationCap,
+	LayoutDashboard,
+	LogOut,
+	Radar,
+	Radio,
+} from "lucide-react";
 import type { ReactNode } from "react";
 import { HashRouter, NavLink, Navigate, Route, Routes, useLocation } from "react-router";
 import { type Settings, backend, backendFetch } from "./backend";
@@ -25,6 +35,7 @@ const NAV = [
 	{ to: "/now", label: "Now", icon: Radar },
 	{ to: "/tracing", label: "Sessions", icon: Activity },
 	{ to: "/usage", label: "Usage", icon: Gauge },
+	{ to: "/skills", label: "Skills", icon: GraduationCap },
 	{ to: "/dashboard", label: "Stats", icon: LayoutDashboard },
 	{ to: "/sources", label: "Sources", icon: DatabaseZap },
 ];
@@ -110,6 +121,7 @@ function Connected({
 					<Route path="/dashboard" element={<DashboardPage />} />
 					<Route path="/now" element={<NowPage />} />
 					<Route path="/usage" element={<UsagePage />} />
+					<Route path="/skills" element={<SkillsPage />} />
 					<Route path="/tracing" element={<TracingPage />} />
 					<Route path="/tracing/:traceId" element={<TraceDetailPage />} />
 					<Route path="/sources" element={<SourcesPage />} />

@@ -387,6 +387,16 @@ export function initDb(path?: string): Database {
 		)
 	`);
 
+	db.run(`
+		CREATE TABLE IF NOT EXISTS skill_inventories (
+			user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			host TEXT NOT NULL,
+			skills TEXT NOT NULL,
+			updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+			PRIMARY KEY (user_id, host)
+		)
+	`);
+
 	// Subscription usage windows from the Claude Code mod and Codex
 	// rollouts (rate-limits.ts). dedupe_key makes resent samples a no-op.
 	db.run(`

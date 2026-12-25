@@ -6,6 +6,7 @@ use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 
 use crate::project::Project;
+use crate::skills::Skill;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Event {
@@ -64,6 +65,12 @@ pub struct BlobItem {
 struct BlobCheck<'a> {
     host: &'a str,
     items: &'a [BlobItem],
+}
+
+#[derive(Serialize)]
+struct SkillInventory<'a> {
+    host: &'a str,
+    skills: &'a [Skill],
 }
 
 #[derive(Deserialize)]
@@ -139,6 +146,23 @@ impl Shipper {
             .await
             .context("reading blob check response")?
             .missing)
+    }
+
+    /// Replaces what the server knows about this machine's skills.
+    pub async fn send_skills(&self, skills: &[Skill]) -> Result<()> {
+        let body = serde_json::to_vec(&SkillInventory {
+            host: &self.host,
+            skills,
+        })?;
+        let url = format!("{}/telemetry/ingest/skills", self.server_url);
+        self.with_retry(|| {
+            self.client
+                .post(&url)
+                .header("Content-Type", "application/json")
+                .body(body.clone())
+        })
+        .await?;
+        Ok(())
     }
 
     pub async fn upload_blob(&self, item: &BlobItem, bytes: Vec<u8>) -> Result<()> {

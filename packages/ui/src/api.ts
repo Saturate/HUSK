@@ -7,6 +7,7 @@ import type {
 	RateLimit,
 	SessionDetail,
 	SessionRow,
+	SkillReport,
 	SourceSummary,
 	SpanRow,
 	TraceDetail,
@@ -674,6 +675,10 @@ export const api = {
 
 	getSources(allUsers = false) {
 		return request<SourceSummary[]>(`/telemetry/sources${allUsers ? "?all=1" : ""}`);
+	},
+
+	getSkills(days: number) {
+		return request<SkillReport[]>(`/telemetry/skills?days=${days}`);
 	},
 
 	getRateLimits() {

@@ -19,6 +19,7 @@ import type {
 	ProjectCost,
 	SessionEvent,
 	SessionStats,
+	SkillCallRow,
 	SpanKind,
 	SpanRow,
 	SpanUpdates,
@@ -574,6 +575,17 @@ export class SqliteTelemetryProvider implements TelemetryProvider {
 	}
 
 	// --- Aggregation ---
+
+	async skillCalls(opts: { apiKeyIds?: string[]; from: string }): Promise<SkillCallRow[]> {
+		const keys = keyFilter(opts.apiKeyIds, "spans");
+		return getDb()
+			.query<SkillCallRow, string[]>(
+				`SELECT trace_id, kind, input_summary, status, started_at FROM spans
+				 WHERE ((kind = 'tool' AND tool_name IN ('Skill', 'skill')) OR (kind = 'prompt' AND input_summary LIKE '%<command-name>%'))
+				   AND input_summary IS NOT NULL AND started_at >= ? ${keys ? `AND ${keys.sql}` : ""}`,
+			)
+			.all(opts.from, ...(keys?.params ?? []));
+	}
 
 	async agentCounts(opts: Pick<DateRangeOpts, "apiKeyIds"> = {}): Promise<AgentCount[]> {
 		const keys = keyFilter(opts.apiKeyIds, "traces");

@@ -181,6 +181,14 @@ export interface ModelDetail {
 
 // --- Interface ---
 
+export interface SkillCallRow {
+	trace_id: string;
+	kind: string;
+	input_summary: string;
+	status: string;
+	started_at: string;
+}
+
 export interface TelemetryProvider {
 	readonly name: string;
 	init(): Promise<void>;
@@ -219,6 +227,8 @@ export interface TelemetryProvider {
 	getSpansForTrace(traceId: string, kind?: SpanKind): Promise<SpanRow[]>;
 
 	// Aggregation
+	/** Skill tool calls, and the prompts that are typed slash commands. */
+	skillCalls(opts: Pick<DateRangeOpts, "apiKeyIds"> & { from: string }): Promise<SkillCallRow[]>;
 	agentCounts(opts?: Pick<DateRangeOpts, "apiKeyIds">): Promise<AgentCount[]>;
 	costByProject(opts: DateRangeOpts): Promise<ProjectCost[]>;
 	costByModel(opts: DateRangeOpts): Promise<ModelCost[]>;

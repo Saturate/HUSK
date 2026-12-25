@@ -18,6 +18,7 @@ import type {
 	ProjectCost,
 	SessionEvent,
 	SessionStats,
+	SkillCallRow,
 	SpanKind,
 	SpanRow,
 	SpanUpdates,
@@ -589,6 +590,23 @@ export class PostgresTelemetryProvider implements TelemetryProvider {
 	}
 
 	// --- Aggregation ---
+
+	async skillCalls(opts: { apiKeyIds?: string[]; from: string }): Promise<SkillCallRow[]> {
+		const scoped = opts.apiKeyIds !== undefined;
+		const rows = await this.sql.unsafe(
+			`SELECT trace_id, kind, input_summary, status, started_at FROM spans
+			 WHERE ((kind = 'tool' AND tool_name IN ('Skill', 'skill')) OR (kind = 'prompt' AND input_summary LIKE '%<command-name>%'))
+			   AND input_summary IS NOT NULL AND started_at >= $1 ${scoped ? `AND ${pgKeyFilter("spans", 2)}` : ""}`,
+			scoped ? [opts.from, opts.apiKeyIds] : [opts.from],
+		);
+		return rows.map((r: Record<string, unknown>) => ({
+			trace_id: String(r.trace_id),
+			kind: String(r.kind),
+			input_summary: String(r.input_summary),
+			status: String(r.status),
+			started_at: r.started_at instanceof Date ? r.started_at.toISOString() : String(r.started_at),
+		}));
+	}
 
 	async agentCounts(opts: Pick<DateRangeOpts, "apiKeyIds"> = {}): Promise<AgentCount[]> {
 		const scoped = opts.apiKeyIds !== undefined;

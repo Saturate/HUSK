@@ -12,6 +12,7 @@ import type {
 	ProjectCost,
 	SessionEvent,
 	SessionStats,
+	SkillCallRow,
 	SpanKind,
 	SpanRow,
 	SpanUpdates,
@@ -221,6 +222,10 @@ export class OtlpTelemetryProvider implements TelemetryProvider {
 
 	endIdleTraces(cutoff: string): Promise<number> {
 		return this.sqlite.endIdleTraces(cutoff);
+	}
+
+	skillCalls(opts: { apiKeyIds?: string[]; from: string }): Promise<SkillCallRow[]> {
+		return this.sqlite.skillCalls(opts);
 	}
 
 	agentCounts(opts?: Pick<DateRangeOpts, "apiKeyIds">): Promise<AgentCount[]> {

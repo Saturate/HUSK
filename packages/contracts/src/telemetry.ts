@@ -172,3 +172,48 @@ export const dailyBreakdownRowSchema = z.object({
 export type DailyBreakdownRow = z.infer<typeof dailyBreakdownRowSchema>;
 export const breakdownDimensionSchema = z.enum(["agent", "model", "project"]);
 export type BreakdownDimension = z.infer<typeof breakdownDimensionSchema>;
+
+/** One skill as the collector describes it. The skill's text is never sent. */
+export const installedSkillSchema = z.object({
+	name: z.string().min(1).max(200),
+	/** The plugin that ships it, or null for the user's own. */
+	plugin: z.string().max(200).nullable(),
+	description: z.string().max(20_000),
+	lines: z.number().int().nonnegative(),
+	broken_links: z.array(z.string().max(500)).max(100),
+});
+export type InstalledSkill = z.infer<typeof installedSkillSchema>;
+
+/** POST /telemetry/ingest/skills */
+export const skillInventorySchema = z.object({
+	host: z.string().min(1).max(200),
+	skills: z.array(installedSkillSchema).max(2000),
+});
+
+export const skillFindingSchema = z.object({
+	rule: z.enum([
+		"no-description",
+		"long-description",
+		"no-trigger",
+		"too-long",
+		"broken-link",
+		"overlap",
+		"unused",
+	]),
+	message: z.string(),
+});
+export type SkillFinding = z.infer<typeof skillFindingSchema>;
+
+/** GET /telemetry/skills */
+export const skillReportSchema = z.object({
+	name: z.string(),
+	/** Null when no collector found the skill on disk: built in, removed, or in a repository. */
+	installed: installedSkillSchema.extend({ hosts: z.array(z.string()) }).nullable(),
+	called_by_agent: z.number(),
+	typed_by_user: z.number(),
+	failed: z.number(),
+	sessions: z.number(),
+	last_used_at: z.string().nullable(),
+	findings: z.array(skillFindingSchema),
+});
+export type SkillReport = z.infer<typeof skillReportSchema>;
