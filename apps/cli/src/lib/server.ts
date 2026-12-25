@@ -13,7 +13,7 @@ import {
 import { dirname, join } from "node:path";
 import * as p from "@clack/prompts";
 import { paths } from "./paths.js";
-import { assetUrl, downloadVerified, resolveReleaseTag } from "./release.js";
+import { assetUrl, downloadVerified, resolveReleaseVersion } from "./release.js";
 import { withSpinner } from "./ui.js";
 
 
@@ -26,12 +26,12 @@ export function isServerDownloaded(): boolean {
 	return existsSync(join(paths.serverApp, "src", "index.ts"));
 }
 
-export function recordInstalledVersion(tag: string): void {
-	const info: VersionInfo = { version: tag, downloadedAt: new Date().toISOString() };
+export function recordInstalledVersion(version: string): void {
+	const info: VersionInfo = { version, downloadedAt: new Date().toISOString() };
 	writeFileSync(paths.version, JSON.stringify(info, null, 2));
 }
 
-/** The installed server's release tag, so the collector matches it. */
+/** The installed server's version, such as `v1.2.0`, so the collector matches it. */
 export function readInstalledVersion(): string | undefined {
 	return readVersionInfo()?.version;
 }
@@ -57,15 +57,14 @@ export function progressBar(ratio: number, width = 20): string {
 }
 
 /** Download and unpack a server release, replacing any previous install. */
-export async function downloadServer(tag: string): Promise<void> {
-	const version = tag.replace(/^v/, "");
-	await withSpinner(`Downloading HUSK server ${tag}...`, async () => {
+export async function downloadServer(version: string): Promise<void> {
+	await withSpinner(`Downloading HUSK server ${version}...`, async () => {
 		const parent = dirname(paths.server);
 		mkdirSync(parent, { recursive: true });
 		const staging = mkdtempSync(join(parent, "server-"));
 		try {
 			const tarPath = join(staging, "server.tar.gz");
-			await downloadVerified(assetUrl(tag, `husk-server-${version}.tar.gz`), tarPath);
+			await downloadVerified(assetUrl(version, `husk-server-${version.replace(/^v/, "")}.tar.gz`), tarPath);
 			execFileSync("tar", ["xzf", tarPath, "--strip-components=1", "-C", staging], {
 				stdio: "pipe",
 			});
@@ -101,10 +100,10 @@ export async function ensureServer(bunPath: string): Promise<void> {
 		return;
 	}
 
-	const tag = await resolveReleaseTag();
-	await downloadServer(tag);
+	const version = await resolveReleaseVersion();
+	await downloadServer(version);
 	await installServerDeps(bunPath);
-	recordInstalledVersion(tag);
+	recordInstalledVersion(version);
 	p.log.success("Server downloaded and ready");
 }
 

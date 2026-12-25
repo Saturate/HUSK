@@ -6,7 +6,7 @@
 # The app is ad-hoc signed, not notarized. A browser download would be
 # quarantined and blocked by Gatekeeper; curl doesn't quarantine, so this
 # path opens without a prompt. HUSK_VERSION picks a release (default: the
-# newest v* release; cli/v* ones hold only the CLI).
+# newest husk/v* release; cli/v* ones hold only the CLI).
 set -eu
 
 repo="Saturate/HUSK"
@@ -18,22 +18,22 @@ esac
 [ "$(uname -s)" = Darwin ] || { echo "This installer is for macOS" >&2; exit 1; }
 
 if [ -n "${HUSK_VERSION:-}" ]; then
-	tag="v${HUSK_VERSION#v}"
+	tag="husk/v${HUSK_VERSION#v}"
 else
 	releases="$(curl -fsSL "https://api.github.com/repos/$repo/releases?per_page=100")"
 	tag="$(printf '%s\n' "$releases" | tr ',{}' '\n\n\n' | awk '
 		/^[ \t]*"tag_name":/ { split($0, part, "\""); tag = part[4]; draft = "" }
 		/^[ \t]*"draft": *false/ { draft = "no" }
-		/^[ \t]*"prerelease": *false/ && draft == "no" && tag ~ /^v[0-9]/ && !found { print tag; found = 1 }
+		/^[ \t]*"prerelease": *false/ && draft == "no" && tag ~ /^husk\/v[0-9]/ && !found { print tag; found = 1 }
 	')"
 	[ -n "$tag" ] || { echo "HUSK has no app release yet" >&2; exit 1; }
 fi
 base="${HUSK_RELEASE_URL:-https://github.com/$repo/releases/download}/$tag"
-asset="HUSK-${tag#v}-$arch.app.tar.gz"
+asset="HUSK-${tag#husk/v}-$arch.app.tar.gz"
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-echo "Downloading HUSK $tag for $arch..."
+echo "Downloading HUSK ${tag#husk/} for $arch..."
 curl -fsSL -o "$tmp/$asset" "$base/$asset"
 curl -fsSL -o "$tmp/$asset.sha256" "$base/$asset.sha256"
 (cd "$tmp" && shasum -a 256 -c "$asset.sha256" >/dev/null) || {

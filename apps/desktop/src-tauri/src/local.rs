@@ -37,10 +37,10 @@ fn bun(home: &Path) -> PathBuf {
 }
 
 /// HUSK_RELEASE_URL replaces GitHub as the download base (mirrors, testing).
-fn asset_url(tag: &str, name: &str) -> String {
+fn asset_url(version: &str, name: &str) -> String {
     let base = std::env::var("HUSK_RELEASE_URL")
         .unwrap_or_else(|_| format!("https://github.com/{GITHUB_REPO}/releases/download"));
-    format!("{}/{tag}/{name}", base.trim_end_matches('/'))
+    format!("{}/husk/{version}/{name}", base.trim_end_matches('/'))
 }
 
 #[derive(Deserialize)]
@@ -50,19 +50,20 @@ struct Release {
     prerelease: bool,
 }
 
-fn newest_server_tag(releases: Vec<Release>) -> Option<String> {
+fn newest_server_version(releases: Vec<Release>) -> Option<String> {
     releases
         .into_iter()
         .filter(|r| !r.draft && !r.prerelease)
-        .map(|r| r.tag_name)
-        .find(|tag| {
-            tag.strip_prefix('v')
+        .filter_map(|r| r.tag_name.strip_prefix("husk/").map(str::to_owned))
+        .find(|version| {
+            version
+                .strip_prefix('v')
                 .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
         })
 }
 
 /// HUSK_VERSION if set, else the newest server release.
-async fn release_tag(client: &reqwest::Client) -> Result<String> {
+async fn release_version(client: &reqwest::Client) -> Result<String> {
     if let Ok(v) = std::env::var("HUSK_VERSION") {
         return Ok(if v.starts_with('v') {
             v
@@ -83,7 +84,7 @@ async fn release_tag(client: &reqwest::Client) -> Result<String> {
             res.status()
         );
     }
-    newest_server_tag(res.json().await?).context("HUSK has no server release yet")
+    newest_server_version(res.json().await?).context("HUSK has no server release yet")
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -123,7 +124,7 @@ pub async fn download_verified(client: &reqwest::Client, url: &str) -> Result<Ve
 }
 
 /// Unpack a server release into ~/.husk/server, replacing an older one.
-fn unpack_server(home: &Path, tarball: &[u8], tag: &str) -> Result<()> {
+fn unpack_server(home: &Path, tarball: &[u8], version: &str) -> Result<()> {
     fs::create_dir_all(home)?;
     let staging = home.join(format!(".server-{}", std::process::id()));
     let _ = fs::remove_dir_all(&staging);
@@ -150,7 +151,7 @@ fn unpack_server(home: &Path, tarball: &[u8], tag: &str) -> Result<()> {
     // Same file the CLI writes, so `husk status` reports the installed version.
     fs::write(
         home.join("version.json"),
-        serde_json::to_vec_pretty(&serde_json::json!({ "version": tag }))?,
+        serde_json::to_vec_pretty(&serde_json::json!({ "version": version }))?,
     )?;
     Ok(())
 }
@@ -408,18 +409,19 @@ pub async fn setup(
         );
     }
     progress("Finding the latest HUSK release");
-    let tag = release_tag(client).await?;
+    let version = release_version(client).await?;
     progress("Downloading the server");
-    let version = tag.trim_start_matches('v');
     let tarball = download_verified(
         client,
-        &asset_url(&tag, &format!("husk-server-{version}.tar.gz")),
+        &asset_url(
+            &version,
+            &format!("husk-server-{}.tar.gz", version.trim_start_matches('v')),
+        ),
     )
     .await?;
     let home_owned = home.to_path_buf();
-    let tag_owned = tag.clone();
     tauri::async_runtime::spawn_blocking(move || -> Result<()> {
-        unpack_server(&home_owned, &tarball, &tag_owned)?;
+        unpack_server(&home_owned, &tarball, &version)?;
         install_bun(&home_owned)
     })
     .await??;
@@ -453,13 +455,13 @@ mod tests {
     fn cli_releases_drafts_and_prereleases_are_not_the_server() {
         let releases: Vec<Release> = serde_json::from_str(
             r#"[{"tag_name":"cli/v0.3.0","draft":false,"prerelease":false},
-                {"tag_name":"v2.0.0","draft":true,"prerelease":false},
-                {"tag_name":"v2.0.0-rc.1","draft":false,"prerelease":true},
-                {"tag_name":"v1.2.0","draft":false,"prerelease":false},
-                {"tag_name":"v1.1.0","draft":false,"prerelease":false}]"#,
+                {"tag_name":"husk/v2.0.0","draft":true,"prerelease":false},
+                {"tag_name":"husk/v2.0.0-rc.1","draft":false,"prerelease":true},
+                {"tag_name":"husk/v1.2.0","draft":false,"prerelease":false},
+                {"tag_name":"husk/v1.1.0","draft":false,"prerelease":false}]"#,
         )
         .unwrap();
-        assert_eq!(newest_server_tag(releases).as_deref(), Some("v1.2.0"));
+        assert_eq!(newest_server_version(releases).as_deref(), Some("v1.2.0"));
     }
 
     fn answer(responses: Vec<&'static str>) -> String {

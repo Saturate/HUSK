@@ -14,24 +14,27 @@ export function collectorTarget(platform: string, arch: string): string | null {
 }
 
 /** HUSK_RELEASE_URL replaces GitHub as the download base (mirrors, testing). */
-export function assetUrl(tag: string, name: string): string {
+export function assetUrl(version: string, name: string): string {
 	const base =
 		process.env.HUSK_RELEASE_URL ?? `https://github.com/${GITHUB_REPO}/releases/download`;
-	return `${base.replace(/\/+$/, "")}/${tag}/${name}`;
+	return `${base.replace(/\/+$/, "")}/husk/${version}/${name}`;
 }
 
 const releasesSchema = z.array(
 	z.object({ tag_name: z.string(), draft: z.boolean(), prerelease: z.boolean() }),
 );
 
-/** The CLI is released from the same repository as `cli/v*`, so GitHub's "latest" can be the wrong product. */
-export function newestServerTag(releases: z.infer<typeof releasesSchema>): string | null {
-	const newest = releases.find((r) => !r.draft && !r.prerelease && /^v\d/.test(r.tag_name));
-	return newest?.tag_name ?? null;
+/** `v1.2.0` from the newest `husk/v1.2.0` release. The CLI is released from the same repository as `cli/v*`, so GitHub's "latest" can be the wrong product. */
+export function newestServerVersion(releases: z.infer<typeof releasesSchema>): string | null {
+	for (const release of releases) {
+		const version = /^husk\/(v\d.*)$/.exec(release.tag_name)?.[1];
+		if (version && !release.draft && !release.prerelease) return version;
+	}
+	return null;
 }
 
-/** The release to install: HUSK_VERSION if set, else the newest server release. */
-export async function resolveReleaseTag(): Promise<string> {
+/** The version to install: HUSK_VERSION if set, else the newest server release. */
+export async function resolveReleaseVersion(): Promise<string> {
 	const pinned = process.env.HUSK_VERSION;
 	if (pinned) return pinned.startsWith("v") ? pinned : `v${pinned}`;
 	const res = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/releases?per_page=100`, {
@@ -42,9 +45,9 @@ export async function resolveReleaseTag(): Promise<string> {
 			`Could not list HUSK releases (GitHub answered ${res.status}). Set HUSK_VERSION to pick one.`,
 		);
 	}
-	const tag = newestServerTag(releasesSchema.parse(await res.json()));
-	if (!tag) throw new Error("HUSK has no server release yet. Set HUSK_VERSION to pick one.");
-	return tag;
+	const version = newestServerVersion(releasesSchema.parse(await res.json()));
+	if (!version) throw new Error("HUSK has no server release yet. Set HUSK_VERSION to pick one.");
+	return version;
 }
 
 /** The hash from a `shasum -a 256` line. */

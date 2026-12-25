@@ -1,12 +1,13 @@
 name: Release
 
-# A v* tag publishes the Docker image (publish.yml) and, here, a GitHub
-# release with the collector for each platform, the server tarball the CLI
-# and app install, and the macOS app (DMG, tarball for install-macos.sh).
+# A husk/v* tag publishes the Docker image (publish.yml) and, here, fills the
+# draft GitHub release from version.yml: the collector for each platform, the
+# server tarball the CLI and app install, and the macOS app (DMG, tarball for
+# install-macos.sh).
 
 on:
   push:
-    tags: ["v*"]
+    tags: ["husk/v*"]
 
 permissions:
   contents: read
@@ -82,7 +83,7 @@ jobs:
 
       - name: Package
         run: |
-          out=$(scripts/package-server.sh "${GITHUB_REF_NAME#v}")
+          out=$(scripts/package-server.sh "${GITHUB_REF_NAME#husk/v}")
           (cd dist && shasum -a 256 "$(basename "$out")" > "$(basename "$out").sha256")
 
       - name: Upload
@@ -127,13 +128,11 @@ jobs:
       - name: Build app
         working-directory: apps/desktop
         run: |
-          version="${GITHUB_REF_NAME#v}"
-          bun run tauri build --target ${{ matrix.target }} --bundles app,dmg \
-            --config "{\"version\":\"$version\"}"
+          bun run tauri build --target ${{ matrix.target }} --bundles app,dmg
 
       - name: Package
         run: |
-          version="${GITHUB_REF_NAME#v}"
+          version="${GITHUB_REF_NAME#husk/v}"
           bundle="target/${{ matrix.target }}/release/bundle"
           mkdir -p dist
           tar -C "$bundle/macos" -czf "dist/HUSK-$version-${{ matrix.arch }}.app.tar.gz" HUSK.app
@@ -165,13 +164,11 @@ jobs:
       - name: Add the macOS installer script
         run: cp scripts/install-macos.sh dist/
 
-      - name: Create release
+      - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          prerelease=()
-          [[ "$GITHUB_REF_NAME" == *-* ]] && prerelease=(--prerelease)
-          gh release create "$GITHUB_REF_NAME" dist/* "${prerelease[@]}" \
-            --repo "$GITHUB_REPOSITORY" \
-            --title "$GITHUB_REF_NAME" \
-            --generate-notes
+          latest=--latest
+          [[ "$GITHUB_REF_NAME" == *-* ]] && latest=--latest=false
+          gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          gh release edit "$GITHUB_REF_NAME" --draft=false "$latest"

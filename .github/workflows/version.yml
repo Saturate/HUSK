@@ -1,0 +1,43 @@
+name: Version
+
+# Keeps a "Version Packages" pull request open with the pending changesets.
+# Merging it tags the release as husk/v* and cli/v*, which starts release.yml,
+# publish.yml and release-cli.yml. GitHub starts no workflow for tags pushed
+# with GITHUB_TOKEN, so this uses the app's token.
+
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: changesetter-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Generate token
+        id: app-token
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ secrets.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ steps.app-token.outputs.token }}
+
+      # Drafts: the tag's own workflow publishes the release once its files are attached.
+      - name: Release or update the version pull request
+        uses: saturate/changesetter/actions/release@v2
+        with:
+          version-pr: true
+          draft: true
+          version: "0.16.1"
+          token: ${{ steps.app-token.outputs.token }}

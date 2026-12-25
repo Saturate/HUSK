@@ -8,7 +8,7 @@ import {
 } from "../lib/collector.js";
 import { readConfig } from "../lib/config-writer.js";
 import { paths } from "../lib/paths.js";
-import { resolveReleaseTag } from "../lib/release.js";
+import { resolveReleaseVersion } from "../lib/release.js";
 import {
 	downloadServer,
 	installServerDeps,
@@ -30,35 +30,35 @@ import { banner } from "../lib/ui.js";
  */
 export async function updateCommand() {
 	banner();
-	const tag = await resolveReleaseTag();
+	const version = await resolveReleaseVersion();
 	const current = readInstalledVersion();
 	const collectorOnly = isCollectorInstalled() && !current && !isServerDownloaded();
-	const next = collectorOnly ? "Collector updated." : await updateServer(tag, current);
-	if (isCollectorInstalled() && (await installCollector(tag)) && hasCollectorService()) {
+	const next = collectorOnly ? "Collector updated." : await updateServer(version, current);
+	if (isCollectorInstalled() && (await installCollector(version)) && hasCollectorService()) {
 		installCollectorService();
 	}
 	p.outro(next);
 }
 
-async function updateServer(tag: string, current: string | undefined): Promise<string> {
-	if (current === tag) return `Server ${tag} is already installed.`;
+async function updateServer(version: string, current: string | undefined): Promise<string> {
+	if (current === version) return `Server ${version} is already installed.`;
 
 	const bunPath = await ensureBun();
-	await downloadServer(tag);
+	await downloadServer(version);
 	await installServerDeps(bunPath);
-	p.log.success(`Server ${tag} installed${current ? ` (was ${current})` : ""}`);
+	p.log.success(`Server ${version} installed${current ? ` (was ${current})` : ""}`);
 
 	if (hasService()) {
 		const port = Number(
 			serviceEnvironment().HUSK_PORT ?? readConfig(paths.config)?.server?.port ?? 3000,
 		);
 		if (!refreshService(bunPath, paths.config) || !(await waitForHealth(port))) {
-			throw new Error(`Server ${tag} is installed but did not start. Check ${paths.log}`);
+			throw new Error(`Server ${version} is installed but did not start. Check ${paths.log}`);
 		}
-		recordInstalledVersion(tag);
+		recordInstalledVersion(version);
 		return "Restarted the HUSK service on the new version.";
 	}
-	recordInstalledVersion(tag);
+	recordInstalledVersion(version);
 	const pid = readPid();
 	return pid && isProcessAlive(pid)
 		? "Restart HUSK to use it: `husk stop` then `husk`."

@@ -27,7 +27,6 @@
 		"dev": "tsup --watch",
 		"test": "bun test",
 		"prepublishOnly": "tsup",
-		"changelog": "git-cliff --include-path 'apps/cli/**' -o CHANGELOG.md",
 		"typecheck": "tsc --noEmit"
 	},
 	"dependencies": {

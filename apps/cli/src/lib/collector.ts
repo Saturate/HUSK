@@ -30,19 +30,19 @@ function serviceEnvironment(env: Env): [string, string][] {
 }
 
 /** Download husk-collector for this machine into ~/.husk/bin. False when there is no build for it. */
-export async function installCollector(tag: string): Promise<boolean> {
+export async function installCollector(version: string): Promise<boolean> {
 	const target = collectorTarget(platform(), arch());
 	if (!target) {
 		p.log.warning(`No husk-collector build for ${platform()}-${arch()}; session logs won't be collected.`);
 		return false;
 	}
 	const name = `husk-collector-${target}`;
-	await withSpinner(`Downloading husk-collector ${tag}...`, async () => {
+	await withSpinner(`Downloading husk-collector ${version}...`, async () => {
 		mkdirSync(paths.bin, { recursive: true });
 		const staging = mkdtempSync(join(paths.bin, ".download-"));
 		try {
 			const tarPath = join(staging, `${name}.tar.gz`);
-			await downloadVerified(assetUrl(tag, `${name}.tar.gz`), tarPath);
+			await downloadVerified(assetUrl(version, `${name}.tar.gz`), tarPath);
 			execFileSync("tar", ["xzf", tarPath, "-C", staging], { stdio: "pipe" });
 			const binary = join(staging, name, "husk-collector");
 			chmodSync(binary, 0o755);

@@ -2,7 +2,7 @@ import * as p from "@clack/prompts";
 import { LONG_RETENTION_DAYS, claudeSettings } from "../lib/claude-settings.js";
 import { installCollector, installCollectorService } from "../lib/collector.js";
 import { pointCollectorAt, readCredentials } from "../lib/credentials.js";
-import { resolveReleaseTag } from "../lib/release.js";
+import { resolveReleaseVersion } from "../lib/release.js";
 import { handleCancel } from "../lib/ui.js";
 
 /**
@@ -10,7 +10,7 @@ import { handleCancel } from "../lib/ui.js";
  * and pi session logs to the server in credentials.json and relays OTel.
  * Returns whether it is installed and running.
  */
-export async function setupCollector(tag?: string): Promise<boolean> {
+export async function setupCollector(version?: string): Promise<boolean> {
 	const wanted = await p.confirm({
 		message: "Collect agent sessions (Claude Code, Codex, OpenCode, pi) with husk-collector?",
 		initialValue: true,
@@ -19,7 +19,7 @@ export async function setupCollector(tag?: string): Promise<boolean> {
 	if (!wanted) return false;
 
 	try {
-		if (!(await installCollector(tag ?? (await resolveReleaseTag())))) return false;
+		if (!(await installCollector(version ?? (await resolveReleaseVersion())))) return false;
 		const server = readCredentials()?.url;
 		if (server) pointCollectorAt(server);
 	} catch (err) {
