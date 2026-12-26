@@ -1,0 +1,111 @@
+import type { BreakdownDimension } from "@husk/contracts";
+import { useQuery } from "@tanstack/react-query";
+import { useMemo, useState } from "react";
+import { api } from "../../api";
+import { CanvasStackedBars } from "../../components/charts/canvas-stacked-bars";
+import { ChartFrame } from "../../components/charts/shared";
+import { SvgStackedBars } from "../../components/charts/svg-stacked-bars";
+import { SectionHeader } from "../../components/page-header";
+import { Segmented } from "../../components/ui/segmented";
+import { agentLabel } from "../../lib/agents";
+import { useDesign } from "../../lib/design";
+import { formatCost, formatMoneyCompact } from "../../lib/format";
+import {
+	AGENT_ORDER,
+	OTHER_KEY,
+	capSeries,
+	seriesColors,
+	useColorMode,
+} from "../../lib/viz/palette";
+import { daysBetween, orderKeys, pivotDaily } from "../../lib/viz/series";
+import { isoDay } from "./range";
+
+function keyLabel(by: BreakdownDimension, key: string): string {
+	if (key === OTHER_KEY) return "Other";
+	if (key === "unknown") return by === "agent" ? "Unknown agent" : "Unknown";
+	if (by === "agent") return agentLabel(key);
+	if (by === "model") return key.replace(/^claude-/, "");
+	return key;
+}
+
+const SPLITS: { value: BreakdownDimension; label: string }[] = [
+	{ value: "agent", label: "Agent" },
+	{ value: "model", label: "Model" },
+	{ value: "project", label: "Project" },
+];
+
+export function DailyCostSection({ days }: { days: number }) {
+	const { design } = useDesign();
+	const mode = useColorMode();
+	const [by, setBy] = useState<BreakdownDimension>("agent");
+	const from = isoDay(days - 1);
+	const to = isoDay(0);
+
+	const { data, isLoading, isLoadingError } = useQuery({
+		queryKey: ["telemetry", "daily-breakdown", by, from],
+		queryFn: () => api.getDailyBreakdown(by, from),
+	});
+
+	const chart = useMemo(() => {
+		const rows = data ?? [];
+		const totals: Record<string, number> = {};
+		for (const r of rows) {
+			if (r.cost_usd > 0) totals[r.key] = (totals[r.key] ?? 0) + r.cost_usd;
+		}
+		const ordered = orderKeys(totals, by === "agent" ? AGENT_ORDER : []);
+		const { keys, folded } = capSeries(ordered);
+		const points = pivotDaily(
+			rows.map((r) => ({
+				date: r.date,
+				key: folded.has(r.key) ? OTHER_KEY : r.key,
+				value: r.cost_usd,
+			})),
+			daysBetween(from, to),
+			keys,
+		);
+		const labels = Object.fromEntries(keys.map((k) => [k, keyLabel(by, k)]));
+		return {
+			keys,
+			points,
+			labels,
+			colors: seriesColors(keys, mode),
+			total: points.reduce((a, p) => a + p.total, 0),
+		};
+	}, [data, by, from, to, mode]);
+
+	const Bars = design === "july" ? CanvasStackedBars : SvgStackedBars;
+
+	return (
+		<div className="mb-8">
+			<SectionHeader
+				title="Daily cost"
+				meta={`last ${days} days · ${formatCost(chart.total)}`}
+				actions={<Segmented label="Split cost by" value={by} onChange={setBy} options={SPLITS} />}
+			/>
+			{isLoading ? (
+				<p className="text-sm text-muted-foreground">Loading...</p>
+			) : isLoadingError ? (
+				<p className="text-sm text-destructive">Could not load daily cost.</p>
+			) : (
+				<ChartFrame
+					title={`Cost per day by ${by}`}
+					keys={chart.keys}
+					colors={chart.colors}
+					labels={chart.labels}
+					data={chart.points}
+					format={formatCost}
+				>
+					<Bars
+						data={chart.points}
+						keys={chart.keys}
+						colors={chart.colors}
+						labels={chart.labels}
+						format={formatMoneyCompact}
+						tooltipFormat={formatCost}
+						ariaLabel={`Cost per day for the last ${days} days, by ${by}`}
+					/>
+				</ChartFrame>
+			)}
+		</div>
+	);
+}

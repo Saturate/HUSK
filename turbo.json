@@ -1,0 +1,40 @@
+{
+	"$schema": "https://turborepo.com/schema.json",
+	"globalDependencies": [
+		"biome.json"
+	],
+	"tasks": {
+		"build": {
+			"dependsOn": [
+				"^build"
+			],
+			"outputs": [
+				"dist/**",
+				".next/**",
+				"!.next/cache/**"
+			]
+		},
+		"typecheck": {
+			"dependsOn": [
+				"^build"
+			],
+			"outputs": []
+		},
+		"lint": {
+			"outputs": []
+		},
+		"test": {
+			"dependsOn": [
+				"^build"
+			],
+			"outputs": [],
+			"env": [
+				"HUSK_*"
+			]
+		},
+		"dev": {
+			"cache": false,
+			"persistent": true
+		}
+	}
+}

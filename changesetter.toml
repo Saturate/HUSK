@@ -1,0 +1,36 @@
+ignore = ["@husk/*", "@huskai/opencode", "workspace-root"]
+
+[[package]]
+name = "husk"
+path = "crates/collector"
+type = "cargo"
+
+[[package]]
+name = "desktop"
+path = "apps/desktop/src-tauri"
+type = "cargo"
+
+[[package]]
+name = "cli"
+path = "apps/cli"
+type = "npm"
+
+[[package]]
+name = "workspace-root"
+path = "."
+type = "npm"
+
+[groups.app]
+fixed = ["husk", "desktop"]
+
+[changelog]
+per_package = true
+group = true
+links = true
+
+[tag]
+format = "{name}/v{version}"
+skip = ["desktop"]
+
+[hooks]
+post_bump = ["cargo update --workspace"]

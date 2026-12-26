@@ -12,8 +12,11 @@ The config file lives at `~/.husk/husk.toml` (or set `HUSK_CONFIG` to a custom p
 | TOML key | Env var | Default | Description |
 |---|---|---|---|
 | `server.port` | `HUSK_PORT` | `3000` | HTTP server port |
+| `server.host` | `HUSK_HOST` | all interfaces | Address to listen on. Set `127.0.0.1` to accept connections from this machine only |
 | `server.db_path` | `HUSK_DB_PATH` | `data/husk.db` | SQLite database path |
 | `server.jwt_secret` | `HUSK_JWT_SECRET` | auto-generated | JWT signing secret |
+| — | `HUSK_RAW_DIR` | `raw/` next to the database | Archive of the session logs as they were received |
+| — | `HUSK_UI_DIR` | the bundled web UI | Folder with the web UI build to serve |
 
 ## Memory
 

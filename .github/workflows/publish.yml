@@ -3,7 +3,7 @@ name: Build and publish Docker image
 on:
   push:
     branches: ["**"]
-    tags: ["v*"]
+    tags: ["husk/v*"]
     paths-ignore:
       - "*.md"
       - "LICENSE"
@@ -30,17 +30,14 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Install UI dependencies
-        run: cd server/ui && bun install --frozen-lockfile
-
       - name: Lint
-        run: cd server && bun run check
+        run: bun run lint --filter=@husk/server --filter=@husk/web --filter=@husk/ui --filter=@husk/contracts
 
       - name: Type check
-        run: cd server && bun x tsc -b --noEmit
+        run: bun run typecheck --filter=@husk/server --filter=@husk/web --filter=@husk/ui --filter=@husk/contracts
 
       - name: Test
-        run: cd server && bun test
+        run: bun run test --filter=@husk/server --filter=@husk/ui
 
   build-and-push:
     needs: test
@@ -74,9 +71,9 @@ jobs:
           tags: |
             type=sha,prefix=
             type=raw,value=edge,enable={{is_default_branch}}
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
+            type=semver,pattern={{version}},match=^husk/v(.*)$
+            type=semver,pattern={{major}}.{{minor}},match=^husk/v(.*)$
+            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/husk/v') && !contains(github.ref_name, '-') }}
             type=ref,event=branch,enable=${{ github.ref != 'refs/heads/main' }}
 
       - name: Build and push

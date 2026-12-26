@@ -1,0 +1,11 @@
+{
+	"name": "husk",
+	"owner": { "name": "Allan Kimmer Jensen" },
+	"plugins": [
+		{
+			"name": "husk",
+			"source": "./plugins/claude-code",
+			"description": "Records usage limits in HUSK and tells Claude how recent sessions in the project ended"
+		}
+	]
+}

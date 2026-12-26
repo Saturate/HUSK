@@ -25,20 +25,53 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Install UI dependencies
-        run: cd server/ui && bun install --frozen-lockfile
-
       - name: Lint
-        run: cd server && bun run check
+        run: bun run lint --filter=@husk/server --filter=@husk/web --filter=@husk/ui --filter=@husk/contracts --filter=@husk/desktop
 
       - name: Type check
-        run: cd server && bun x tsc -b --noEmit
+        run: bun run typecheck --filter=@husk/server --filter=@husk/web --filter=@husk/ui --filter=@husk/contracts --filter=@husk/desktop
 
       - name: Test
-        run: cd server && bun test
+        run: bun run test --filter=@husk/server --filter=@husk/ui
 
       - name: Build UI
-        run: cd server && bun run build:ui
+        run: bun run build --filter=@husk/web
+
+  server-postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Install the Postgres driver, which package.json leaves optional
+        working-directory: apps/server
+        run: bun add --no-save postgres@3.4.7
+
+      - name: Test
+        working-directory: apps/server
+        env:
+          HUSK_TEST_POSTGRES_URL: postgres://postgres@localhost:5432/postgres
+        run: bun test src/telemetry-postgres.test.ts
 
   cli:
     runs-on: ubuntu-latest
@@ -52,17 +85,76 @@ jobs:
           bun-version-file: .bun-version
 
       - name: Install dependencies
-        working-directory: cli
+        working-directory: apps/cli
         run: bun install --frozen-lockfile
 
       - name: Type check
-        working-directory: cli
+        working-directory: apps/cli
         run: bun run typecheck
 
       - name: Build
-        working-directory: cli
+        working-directory: apps/cli
         run: bun run build
 
       - name: Test
-        working-directory: cli
+        working-directory: apps/cli
         run: bun test
+
+  collector:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Format
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        run: cargo clippy --all-targets --workspace --exclude husk-desktop -- -D warnings
+
+      - name: Test
+        run: cargo test --workspace --exclude husk-desktop
+
+  desktop:
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      # The app compiles in the built frontend and the bundled collector.
+      - name: Build bundled collector
+        working-directory: apps/desktop
+        run: bun run sidecar
+
+      - name: Build frontend
+        run: bun run build --filter=@husk/desktop
+
+      - name: Clippy
+        run: cargo clippy --all-targets -p husk-desktop -- -D warnings
+
+      - name: Test
+        run: cargo test -p husk-desktop

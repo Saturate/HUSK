@@ -1,0 +1,20 @@
+{
+	"name": "@husk/contracts",
+	"private": true,
+	"type": "module",
+	"description": "Request and response schemas shared by the HUSK server and its UIs",
+	"exports": {
+		".": "./src/index.ts"
+	},
+	"scripts": {
+		"typecheck": "tsc --noEmit",
+		"lint": "biome check ."
+	},
+	"dependencies": {
+		"zod": "^4.3.6"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "^1.9.4",
+		"typescript": "^5.7.3"
+	}
+}

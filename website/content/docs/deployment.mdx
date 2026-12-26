@@ -74,7 +74,9 @@ Caddy handles TLS automatically. For nginx or Traefik, configure your usual TLS 
 
 ## Backups
 
-**SQLite database** at `HUSK_DB_PATH` is the only critical stateful file. Back it up regularly — a simple cron job copying the file works fine since SQLite handles concurrent reads.
+**SQLite database** at `HUSK_DB_PATH` holds users, memories and sessions. Back it up with `.backup`, not by copying the file: a copy taken while the server writes can be incomplete.
+
+**Raw archive** in `raw/` next to the database (or `HUSK_RAW_DIR`) holds the session logs as the collectors sent them. HUSK can rebuild sessions from it after a parser fix. Agents delete their own logs over time, so this can be the only copy.
 
 **Qdrant data** can be rebuilt by re-ingesting memories. It's a cache of the vector embeddings, not the source of truth.
 
@@ -84,7 +86,7 @@ Caddy handles TLS automatically. For nginx or Traefik, configure your usual TLS 
 
 ```bash
 # Simple daily backup
-cp /path/to/data/husk.db /path/to/backups/husk-$(date +%Y%m%d).db
+sqlite3 /path/to/data/husk.db ".backup /path/to/backups/husk-$(date +%Y%m%d).db"
+rsync -a /path/to/data/raw/ /path/to/backups/raw/
 ```
 
-For production, consider using SQLite's `.backup` command or `sqlite3 /path/to/husk.db ".backup /path/to/backup.db"` for a consistent snapshot.

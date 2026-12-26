@@ -80,6 +80,37 @@ See [Configuration](/docs/configuration) for the full config reference.
 
 ---
 
+### `husk collector`
+
+Add `husk-collector` to a machine that already has a HUSK server or API key. It ships Claude Code, Codex, OpenCode and pi sessions to the server in `~/.husk/credentials.json`, runs at login, and offers to point Claude Code's telemetry at it. `husk init` asks the same question on a new setup.
+
+```bash
+npx @huskai/cli collector
+```
+
+---
+
+### `husk sync`
+
+Import Claude Code's memory files and send session logs the collector hasn't shipped yet.
+
+```bash
+npx @huskai/cli sync --dry-run   # list what would be sent
+npx @huskai/cli sync
+```
+
+---
+
+### `husk --update`
+
+Install the newest server release and the matching collector, then restart their login services. Set `HUSK_VERSION` to pick a release.
+
+```bash
+npx @huskai/cli --update
+```
+
+---
+
 ### `husk stop`
 
 Stop the running server daemon.
@@ -109,6 +140,12 @@ npx @huskai/cli logs            # last 50 lines
 npx @huskai/cli logs -f         # follow in real-time
 npx @huskai/cli logs -n 100     # last 100 lines
 ```
+
+## Upgrading from CLI 0.2
+
+1. Run `npx @huskai/cli@latest --update`. The server moves from `~/.husk/server/server` to `~/.husk/server/apps/server`, and the login service is rewritten to match. Your database and `husk.toml` stay as they are.
+2. Run `husk collector`. The Claude Code plugin no longer records sessions itself; the collector does, and the plugin needs it.
+3. `husk sync` now names projects after their git remote (`owner/repo`) instead of the folder. Memories synced before keep their old project name.
 
 ## MCP client detection
 

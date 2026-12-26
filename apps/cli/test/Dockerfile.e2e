@@ -1,0 +1,52 @@
+# E2E test for husk CLI
+# Tests the full flow: build CLI → start server → setup admin → health check → stop
+#
+# Build context must be the repo root:
+#   docker build -f apps/cli/test/Dockerfile.e2e -t husk-cli-e2e .
+
+FROM oven/bun:1-debian AS base
+
+# Node is needed for the CLI (it's a Node package)
+RUN apt-get update && apt-get install -y curl git && \
+    curl -fsSL https://deb.nodesource.com/setup_22.x | bash - && \
+    apt-get install -y nodejs && \
+    rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+# ── Install workspace deps ───────────────────────────────────
+COPY package.json bun.lock ./
+COPY apps/server/package.json apps/server/package.json
+COPY apps/web/package.json apps/web/package.json
+COPY apps/desktop/package.json apps/desktop/package.json
+COPY apps/cli/package.json apps/cli/package.json
+COPY packages/ui/package.json packages/ui/package.json
+COPY packages/contracts/package.json packages/contracts/package.json
+COPY plugins/claude-code/package.json plugins/claude-code/package.json
+COPY website/package.json website/package.json
+RUN bun install --frozen-lockfile
+
+# Web UI build
+COPY biome.json ./
+COPY apps/server/ apps/server/
+COPY packages/ packages/
+COPY apps/web/ apps/web/
+RUN cd apps/web && bun run build
+
+# ── Build CLI ────────────────────────────────────────────────
+COPY apps/cli/ apps/cli/
+RUN cd apps/cli && bun run build && npm install -g .
+
+# ── Pre-stage server where CLI expects it (~/.husk/server/) ──
+# The CLI normally downloads a release tarball here.
+# We build that same tarball here.
+COPY scripts/package-server.sh scripts/package-server.sh
+RUN git init -q && git add -A '*package.json' && scripts/package-server.sh e2e && \
+    mkdir -p /root/.husk/server && \
+    tar -xzf dist/husk-server-e2e.tar.gz --strip-components=1 -C /root/.husk/server && \
+    cd /root/.husk/server && bun install --frozen-lockfile --production --filter @husk/server && \
+    echo '{"version":"e2e-test","downloadedAt":"2026-01-01T00:00:00Z"}' > /root/.husk/version.json
+
+WORKDIR /root
+
+CMD ["bash", "/app/apps/cli/test/e2e.sh"]

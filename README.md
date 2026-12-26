@@ -64,7 +64,7 @@ git clone https://github.com/Saturate/HUSK.git
 cd HUSK && bun install
 
 # Fully local, no Docker, no external services:
-HUSK_EMBEDDINGS=transformers HUSK_STORAGE=sqlite-vec bun run server/src/index.ts
+HUSK_EMBEDDINGS=transformers HUSK_STORAGE=sqlite-vec bun run apps/server/src/index.ts
 ```
 
 Open `http://localhost:3000/setup` to create your admin account.
@@ -148,15 +148,18 @@ Environment variables or `husk.toml`. Env vars take priority.
 | `HUSK_EMBEDDINGS` | `ollama` | Embedding backend (`ollama`, `transformers`, `openai`, `voyage`) |
 | `HUSK_COMPRESSION_MODE` | `client` | `client` (agent compresses) or `server` (auto) |
 | `HUSK_PORT` | `3000` | Server port |
+| `HUSK_HOST` | all interfaces | Address to listen on; `127.0.0.1` keeps the server on this machine |
 
 ## Development
 
 ```bash
 bun install
-cd server && bun run dev     # hot reload
-cd server && bun test        # 312 tests
-cd server && bun run check   # lint + format
-cd server && bun run build:ui  # rebuild frontend
+cd apps/server && bun run dev   # server with hot reload
+cd apps/web && bun run dev      # web UI with Vite, proxies the API to :3000
+bun run test                    # all workspaces (Turborepo)
+bun run lint                    # Biome
+bun run typecheck
+bun run build --filter=@husk/web  # rebuild the web UI the server serves
 ```
 
 ## License

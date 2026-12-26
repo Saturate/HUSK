@@ -1,12 +1,13 @@
 node_modules/
-server/data/
+apps/server/data/
 *.db
 *.db-wal
 *.db-shm
 dist/
-server/ui/dist/
 *.tsbuildinfo
 .env
 .mcp.json
 website/.next/
 website/.source/
+target/
+.turbo/

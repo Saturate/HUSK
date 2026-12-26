@@ -1,0 +1,105 @@
+---
+title: Run the local stack
+description: Server, web UI and husk-collector on one machine, from a checkout of the repo.
+---
+
+This runs the whole thing on your own machine: the HUSK server with the web UI, and `husk-collector`, which ships your agent session logs to it and relays OTel exports. It's the "thick" setup without an installer.
+
+Everything goes into `~/.husk/local` (override with `HUSK_LOCAL_HOME`). An existing `~/.husk` install, its credentials and `~/.claude/settings.json` are not read or changed.
+
+## Prerequisites
+
+- [Bun](https://bun.sh/) and a Rust toolchain (`cargo`)
+- `bun install` in the repo root
+
+## Start
+
+```bash
+scripts/husk-local.sh up --since 2026-12-01
+```
+
+On the first run this:
+
+1. builds the web UI if needed and starts the server on `http://127.0.0.1:3210`
+2. creates an admin account with a generated password, saved to `~/.husk/local/admin.txt`
+3. creates an API key for the collector in `~/.husk/local/credentials.json` (mode 0600)
+4. builds `husk-collector` if needed and starts it, with the OTLP relay on `127.0.0.1:4318`. It reads Claude Code (`~/.claude/projects`), Codex (`~/.codex/sessions`) and pi (`~/.pi/agent/sessions`) session logs.
+
+`--since` limits the first backfill to session logs changed on or after that date. Without it the collector ships every transcript on the machine, which can be several GB and takes a while.
+
+Open the dashboard and log in with the credentials from `admin.txt`.
+
+## Send OTel from Claude Code
+
+Transcripts are picked up on their own. For OTel (billed cost, API latency, permission decisions), start a Claude Code session with the relay as its endpoint:
+
+```bash
+eval "$(scripts/husk-local.sh claude-env)"
+claude
+```
+
+That only affects that shell. `OTEL_LOG_USER_PROMPTS=1` is included, so prompt text is exported; drop that line if you don't want it. Transcript and OTel data for the same session merge into one trace.
+
+## Check and stop
+
+```bash
+scripts/husk-local.sh status   # server, collector, per-source progress
+scripts/husk-local.sh down
+```
+
+`status` counts every transcript on disk, including the ones `--since` skips, so "pending" stays high after a limited backfill.
+
+## Also send to a team server
+
+The collector can ship to more than one server: the local one keeps everything, and a team server gets only what you allow. Each target has its own cursors, key and OTel spool, so one being down never holds back the other.
+
+Replace the generated `~/.husk/local/husk.toml` `[collector]` settings with targets:
+
+```toml
+[collector]
+relay_listen = "127.0.0.1:4318"
+
+[[collector.targets]]
+name = "default"
+url = "http://127.0.0.1:3210"
+
+[[collector.targets]]
+name = "team"
+url = "https://husk.example.com"
+include_remotes = ["acme/*"]          # only these repositories
+exclude_remotes = ["acme/private-*"]
+exclude_paths = ["~/code/scratch"]
+```
+
+and add the team key to `~/.husk/local/credentials.json` (keys never go in `husk.toml`):
+
+```json
+{ "url": "http://127.0.0.1:3210", "apiKey": "husk_...", "targets": { "team": { "apiKey": "husk_..." } } }
+```
+
+Filters match the git remotes of each session's working directory (`owner/repo`, `*` matches anything, upper and lower case are the same):
+
+- `exclude_remotes` checks every remote, so a fork of an excluded repository is held back too.
+- `include_remotes` checks `origin`, or every remote when there is no `origin`.
+- Sessions outside a git repository only go to targets without `include_remotes`. When git can't tell, for example because the folder was deleted, the session is held back. `exclude_paths` matches both the folder a session ran in and the log file itself. Links are followed, and on macOS upper and lower case are the same. A deleted folder is checked through its nearest parent that still exists; when the folder is unknown, a target with path exclusions doesn't get the session.
+
+Some data can't be tied to a repository or folder, so filters hold it back:
+
+- **OTel exports:** a target with any filter doesn't get them unless you set `relay_otlp = true` on it (or under `[collector]` when you use a single server).
+- **Side files** (large tool results, plans): a target with repository filters gets none. With only `exclude_paths`, it gets those that belong to an allowed session.
+- **Skills:** a target with repository filters gets none.
+
+Filters apply to what is sent from now on. They don't remove anything a server already has, and what was held back isn't sent later when you loosen a filter.
+
+Restart the collector (`down`, then `up`) after changing targets. `status` shows each target with its filters.
+
+## Settings
+
+| Variable | Default | |
+|---|---|---|
+| `HUSK_LOCAL_HOME` | `~/.husk/local` | database, archive, credentials, logs, collector state |
+| `HUSK_LOCAL_PORT` | `3210` | server and web UI |
+| `HUSK_LOCAL_RELAY_PORT` | `4318` | OTLP relay |
+| `HUSK_STORAGE` / `HUSK_EMBEDDINGS` | `sqlite-vec` / `transformers` | passed to the server |
+
+To start over, stop the stack and remove `~/.husk/local`.

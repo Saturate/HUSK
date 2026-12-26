@@ -25,10 +25,7 @@ When invoked, it asks the AI to:
 
 ## When it triggers
 
-You don't normally invoke this manually. Both plugins handle it automatically:
-
-- **Claude Code** — the `observation.sh` hook returns `additionalContext` when `uncompressed_count` reaches the batch threshold (default 20), which tells the LLM to run this prompt
-- **OpenCode** — the `experimental.chat.system.transform` hook injects a system prompt when the threshold is hit
+You don't normally invoke this manually. The OpenCode plugin handles it: the `experimental.chat.system.transform` hook injects a system prompt when the threshold is hit
 
 ## Manual usage
 
