@@ -1,6 +1,6 @@
 [package]
 name = "husk-collector"
-version = "0.1.0"
+version = "0.2.0"
 description = "Ships AI coding agent session logs and OTel exports to a HUSK server"
 edition.workspace = true
 license.workspace = true
